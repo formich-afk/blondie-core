@@ -141,8 +141,6 @@ export async function POST(req) {
       }
       return packResp({ ok: true, imported, node: defaultNode });
     }
-
-    }
     const body = await req.json();
     const { action } = body;
 
@@ -248,7 +246,8 @@ export async function POST(req) {
             report.push('⛔ ЗАБЛОКИРОВАНО: запись только в components/orchestrator/*');
             continue;
           }
-          const ghToken = process.env.GITHUB_TOKEN || '';
+                    const ghToken = process.env.GITHUB_TOKEN_ORCHESTRATOR || process.env.GITHUB_TOKEN || '';
+
           if (!ghToken) { report.push('⚠️ GITHUB_TOKEN не задан в Vercel'); continue; }
           const ghApi = ['ht', 'tps', '://api.', 'github', '.com/repos/formich-afk/xiox-os-studio/contents/', filePath].join('');
           const curRes = await fetch(ghApi, { headers: { Authorization: 'Bearer ' + ghToken, Accept: 'application/vnd.github+json' } });
