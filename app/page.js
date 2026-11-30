@@ -43,10 +43,10 @@ export default function BlondieMasterConsole() {
   }, []);
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
 
-  async function loadState(pw, sid) {
+   async function loadState(pw, sid) {
     try {
       setAvatarState('THINKING');
-      const res = await fetch('/api/blondie?sessionId=' + encodeURIComponent(sid) + '&pass=' + encodeURIComponent(pw));
+      const res = await fetch('/api/ledger/sync?sessionId=' + encodeURIComponent(sid) + '&pass=' + encodeURIComponent(pw));
       const j = await res.json();
       if (!j.ok) { setAvatarState('ERROR'); setStatusLog(j.error || 'Ошибка входа'); return; }
       setAuthed(true);
@@ -68,6 +68,7 @@ export default function BlondieMasterConsole() {
       setStatusLog(e.message);
     }
   }
+
     function hardStopMic() {
     if (recogRef.current) {
       try { recogRef.current.onend = null; recogRef.current.stop(); } catch (_) {}
@@ -125,14 +126,14 @@ export default function BlondieMasterConsole() {
     return () => hardStopMic();
   }, [listenMode, activeSession]);
 
-   async function sendMessage(overrideText, fromVoice = false) {
+     async function sendMessage(overrideText, fromVoice = false) {
     const msg = String(overrideText !== undefined ? overrideText : inputText).trim();
     if (!msg) return;
     if (overrideText === undefined) setInputText('');
     setMessages(prev => [...prev, { role: 'user', message: msg }]);
     setAvatarState('THINKING');
     try {
-      const res = await fetch('/api/blondie?pass=' + encodeURIComponent(pass), {
+      const res = await fetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId: activeSession, text: msg, routerMode })
@@ -148,10 +149,11 @@ export default function BlondieMasterConsole() {
     }
   }
 
-  async function applyPinPatch() {
+
+   async function applyPinPatch() {
     if (!/^\d{6}$/.test(pinInput.trim())) { setAvatarState('ERROR'); setStatusLog('Введите ровно 6 цифр PIN'); return; }
     setAvatarState('THINKING');
-    const res = await fetch('/api/blondie?pass=' + encodeURIComponent(pass), {
+    const res = await fetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'APPLY_PIN_PATCH', sessionId: activeSession, pin: pinInput.trim() })
@@ -173,7 +175,7 @@ export default function BlondieMasterConsole() {
   async function createBranch() {
     const t = window.prompt('Название новой ветки:');
     if (!t) return;
-    const res = await fetch('/api/blondie?pass=' + encodeURIComponent(pass), {
+    const res = await fetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'SESSION_CREATE', title: t })
@@ -185,7 +187,7 @@ export default function BlondieMasterConsole() {
   async function renameBranch() {
     const t = window.prompt('Новое имя текущей ветки:');
     if (!t) return;
-    await fetch('/api/blondie?pass=' + encodeURIComponent(pass), {
+    await fetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'SESSION_RENAME', sessionId: activeSession, title: t })
@@ -199,14 +201,14 @@ export default function BlondieMasterConsole() {
     setAvatarState('THINKING');
     const fd = new FormData();
     fd.append('file', file);
-    const res = await fetch('/api/blondie?pass=' + encodeURIComponent(pass), { method: 'POST', body: fd });
+    const res = await fetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), { method: 'POST', body: fd });
     const j = await res.json();
     setStatusLog(j.ok ? 'Импортировано листов: ' + j.imported : j.error);
     await loadState(pass, activeSession);
   }
 
   async function openXray() {
-    const res = await fetch('/api/blondie?mode=xray&pass=' + encodeURIComponent(pass));
+    const res = await fetch('/api/ledger/sync?mode=xray&pass=' + encodeURIComponent(pass));
     const j = await res.json();
     setXrayData(j);
     setScreen('XRAY');
