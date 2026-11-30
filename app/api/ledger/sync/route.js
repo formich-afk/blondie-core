@@ -138,6 +138,50 @@ export async function POST(req) {
     const body = rawBody.q ? JSON.parse(Buffer.from(rawBody.q, 'base64').toString('utf8')) : rawBody;
     const { action } = body;
 
+    if (action === 'XRAY') {
+      const { data: nodes } = await db.from('xiox_nodes').select('*').order('node_key');
+      const { data: sheets } = await db.from('xiox_sheets').select('node_key, sheet_name, updated_at');
+      const { data: dirs } = await db.from('xiox_directives').select('*');
+      const { data: patches } = await db.from('xiox_patches').select('patch_id, target_basket, status, created_at').order('created_at', { ascending: false }).limit(20);
+      return packResp({
+        ok: true,
+        xray_time: new Date().toISOString(),
+        env_check: {
+          SUPABASE_URL: Boolean(process.env.SUPABASE_URL),
+          SUPABASE_SECRET_KEY: Boolean(process.env.SUPABASE_SECRET_KEY),
+          GEMINI_API_KEY: Boolean(process.env.GEMINI_API_KEY),
+          OWNER_PASSWORD: Boolean(process.env.OWNER_PASSWORD),
+          GITHUB_TOKEN_ORCHESTRATOR: Boolean(process.env.GITHUB_TOKEN),
+          VERCEL_GIT_COMMIT_SHA: process.env.VERCEL_GIT_COMMIT_SHA || 'local'
+        },
+        nodes: nodes || [],
+        sheets_index: sheets || [],
+        directives: dirs || [],
+        recent_patches: patches || []
+      });
+    }
+
+    if (action === 'LOAD_STATE') {
+      const sid = body.sessionId || 'SES-MAIN';
+      const { data: sessions } = await db.from('xiox_chat_sessions').select('*').order('updated_at', { ascending: false });
+      const { data: nodes } = await db.from('xiox_nodes').select('*').order('node_key');
+      const { data: sheets } = await db.from('xiox_sheets').select('node_key, sheet_name, rows_json, updated_at');
+      const { data: dirs } = await db.from('xiox_directives').select('*').eq('status', 'ACTIVE');
+      const { data: msgs } = await db.from('xiox_chat_history').select('*').eq('session_id', sid).order('id', { ascending: true }).limit(80);
+      const { data: canvases } = await db.from('xiox_canvas_history').select('*').eq('session_id', sid).order('version_num', { ascending: false }).limit(25);
+      const { data: pendingPatches } = await db.from('xiox_patches').select('*').eq('session_id', sid).eq('status', 'PENDING_PIN').order('created_at', { ascending: false });
+      return packResp({
+        ok: true,
+        sessions: sessions || [],
+        nodes: nodes || [],
+        sheets: sheets || [],
+        directives: dirs || [],
+        messages: msgs || [],
+        canvases: canvases || [],
+        pendingPatches: pendingPatches || []
+      });
+    }
+
     if (action === 'SESSION_CREATE') {
       const sid = 'SES-' + Date.now();
       const title = String(body.title || 'Новая ветка').trim();
