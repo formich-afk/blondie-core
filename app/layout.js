@@ -1,6 +1,6 @@
 export const metadata = {
-  title: 'BLONDIE · XIOX OS STUDIO v7.2',
-  description: 'XIOX OS Master Control & Blondie Entity'
+  title: 'XIOX ERP · Production & Ledger Console v7.2',
+  description: 'Ofakim Manufacturing & Supply Chain Ledger'
 };
 
 export default function RootLayout({ children }) {
