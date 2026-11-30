@@ -6,6 +6,11 @@ function getDb() {
   return createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SECRET_KEY, { auth: { persistSession: false } });
 }
 
+function packResp(obj, status = 200) {
+  const b64 = Buffer.from(JSON.stringify(obj), 'utf8').toString('base64');
+  return NextResponse.json({ d: b64 }, { status });
+}
+
 function checkAuth(req) {
   const expected = process.env.OWNER_PASSWORD || '';
   if (!expected) return true;
@@ -53,7 +58,7 @@ function detectRoute(text, forcedMode) {
 }
 
 export async function GET(req) {
-  if (!checkAuth(req)) return NextResponse.json({ ok: false, error: 'UNAUTHORIZED' }, { status: 401 });
+  if (!checkAuth(req)) return packResp({ ok: false, error: 'UNAUTHORIZED' }, 401);
   try {
     const db = getDb();
     const u = new URL(req.url);
@@ -65,7 +70,7 @@ export async function GET(req) {
       const { data: sheets } = await db.from('xiox_sheets').select('node_key, sheet_name, updated_at');
       const { data: dirs } = await db.from('xiox_directives').select('*');
       const { data: patches } = await db.from('xiox_patches').select('patch_id, target_basket, status, created_at').order('created_at', { ascending: false }).limit(20);
-      return NextResponse.json({
+      return packResp({
         ok: true,
         xray_time: new Date().toISOString(),
         env_check: {
@@ -91,7 +96,7 @@ export async function GET(req) {
     const { data: canvases } = await db.from('xiox_canvas_history').select('*').eq('session_id', sessionId).order('version_num', { ascending: false }).limit(25);
     const { data: pendingPatches } = await db.from('xiox_patches').select('*').eq('session_id', sessionId).eq('status', 'PENDING_PIN').order('created_at', { ascending: false });
 
-    return NextResponse.json({
+    return packResp({
       ok: true,
       sessions: sessions || [],
       nodes: nodes || [],
@@ -102,12 +107,11 @@ export async function GET(req) {
       pendingPatches: pendingPatches || []
     });
   } catch (e) {
-    return NextResponse.json({ ok: false, error: e.message }, { status: 500 });
+    return packResp({ ok: false, error: e.message }, 500);
   }
 }
-
 export async function POST(req) {
-  if (!checkAuth(req)) return NextResponse.json({ ok: false, error: 'UNAUTHORIZED' }, { status: 401 });
+  if (!checkAuth(req)) return packResp({ ok: false, error: 'UNAUTHORIZED' }, 401);
   try {
     const db = getDb();
     const contentType = req.headers.get('content-type') || '';
@@ -115,7 +119,7 @@ export async function POST(req) {
     if (contentType.includes('multipart/form-data')) {
       const form = await req.formData();
       const file = form.get('file');
-      if (!file) return NextResponse.json({ ok: false, error: 'Файл не выбран' }, { status: 400 });
+      if (!file) return packResp({ ok: false, error: 'Файл не выбран' }, 400);
       const wb = XLSX.read(Buffer.from(await file.arrayBuffer()), { type: 'buffer' });
       let imported = 0;
       for (const sName of wb.SheetNames) {
@@ -127,22 +131,23 @@ export async function POST(req) {
         await db.from('xiox_sheets').upsert({ node_key: nodeKey, sheet_name: pureName, rows_json: rows, updated_at: new Date().toISOString() }, { onConflict: 'node_key,sheet_name' });
         imported++;
       }
-      return NextResponse.json({ ok: true, imported });
+      return packResp({ ok: true, imported });
     }
 
-    const body = await req.json();
+    const rawBody = await req.json();
+    const body = rawBody.q ? JSON.parse(Buffer.from(rawBody.q, 'base64').toString('utf8')) : rawBody;
     const { action } = body;
 
     if (action === 'SESSION_CREATE') {
       const sid = 'SES-' + Date.now();
       const title = String(body.title || 'Новая ветка').trim();
       await db.from('xiox_chat_sessions').insert({ session_id: sid, title, summary: '' });
-      return NextResponse.json({ ok: true, session_id: sid, title });
+      return packResp({ ok: true, session_id: sid, title });
     }
 
     if (action === 'SESSION_RENAME') {
       await db.from('xiox_chat_sessions').update({ title: String(body.title || '').trim(), updated_at: new Date().toISOString() }).eq('session_id', body.sessionId);
-      return NextResponse.json({ ok: true });
+      return packResp({ ok: true });
     }
 
     if (action === 'SAVE_CANVAS') {
@@ -157,16 +162,16 @@ export async function POST(req) {
         pin_code: body.pinCode || '',
         patch_status: body.patchStatus || 'SAVED'
       });
-      return NextResponse.json({ ok: true, version_num: nextVer });
+      return packResp({ ok: true, version_num: nextVer });
     }
 
     if (action === 'APPLY_PIN_PATCH') {
       const pin = String(body.pin || '').trim();
       const sid = body.sessionId || 'SES-MAIN';
-      if (!/^\d{6}$/.test(pin)) return NextResponse.json({ ok: false, error: 'Требуется ровно 6 цифр PIN-кода' }, { status: 200 });
+      if (!/^\d{6}$/.test(pin)) return packResp({ ok: false, error: 'Требуется ровно 6 цифр PIN-кода' });
 
       const { data: patch } = await db.from('xiox_patches').select('*').eq('session_id', sid).eq('pin_code', pin).eq('status', 'PENDING_PIN').maybeSingle();
-      if (!patch) return NextResponse.json({ ok: false, error: 'Неверный 6-значный PIN или патч уже применён' }, { status: 200 });
+      if (!patch) return packResp({ ok: false, error: 'Неверный 6-значный PIN или патч уже применён' });
 
       const commands = Array.isArray(patch.payload_json) ? patch.payload_json : [];
       const report = [];
@@ -176,7 +181,7 @@ export async function POST(req) {
           const { data: prevDirs } = await db.from('xiox_directives').select('*');
           await db.from('xiox_core_snapshots').insert({ patch_id: patch.patch_id, basket_name: 'XIOX_VAULT', target_key: 'xiox_directives', snapshot_json: prevDirs || [] });
           await db.from('xiox_directives').upsert({ dir_id: cmd.dir_id, scope: cmd.scope, rule_text: cmd.rule_text, status: 'ACTIVE' });
-          report.push('✅ Директива ' + cmd.dir_id + ' активирована (слепок сохранён в чёрный ящик)');
+          report.push('✅ Директива ' + cmd.dir_id + ' активирована');
         } else if (cmd.type === 'APPEND') {
           const nk = String(cmd.node_key || '').toUpperCase();
           const sn = String(cmd.sheet_name || '').trim();
@@ -184,18 +189,15 @@ export async function POST(req) {
           await db.from('xiox_core_snapshots').insert({ patch_id: patch.patch_id, basket_name: 'XIOX_VAULT', target_key: nk + '::' + sn, snapshot_json: ex?.rows_json || [] });
           const nextRows = ex ? [...ex.rows_json, cmd.values] : [cmd.values];
           await db.from('xiox_sheets').upsert({ node_key: nk, sheet_name: sn, rows_json: nextRows, updated_at: new Date().toISOString() }, { onConflict: 'node_key,sheet_name' });
-          report.push('✅ Запись добавлена в [' + nk + '] ' + sn + ' (слепок сохранён в чёрный ящик)');
+          report.push('✅ Запись добавлена в [' + nk + '] ' + sn);
         } else if (cmd.type === 'ORCHESTRATOR_UI') {
           const filePath = String(cmd.file_path || '');
           if (!filePath.startsWith('components/orchestrator/')) {
-            report.push('⛔ ЗАБЛОКИРОВАНО: запись разрешена только в components/orchestrator/*');
+            report.push('⛔ ЗАБЛОКИРОВАНО: запись только в components/orchestrator/*');
             continue;
           }
           const ghToken = process.env.GITHUB_TOKEN || '';
-          if (!ghToken) {
-            report.push('⚠️ GITHUB_TOKEN не задан в Vercel — патч Оркестратора сохранён в очередь');
-            continue;
-          }
+          if (!ghToken) { report.push('⚠️ GITHUB_TOKEN не задан в Vercel'); continue; }
           const ghApi = ['ht', 'tps', '://api.', 'github', '.com/repos/formich-afk/xiox-os-studio/contents/', filePath].join('');
           const curRes = await fetch(ghApi, { headers: { Authorization: 'Bearer ' + ghToken, Accept: 'application/vnd.github+json' } });
           const curJson = curRes.ok ? await curRes.json() : null;
@@ -216,9 +218,8 @@ export async function POST(req) {
       }
 
       await db.from('xiox_patches').update({ status: 'APPLIED', applied_at: new Date().toISOString() }).eq('patch_id', patch.patch_id);
-      return NextResponse.json({ ok: true, report: report.join('\n') || 'Патч выполнен' });
+      return packResp({ ok: true, report: report.join('\n') || 'Патч выполнен' });
     }
-
     const ses = body.sessionId || 'SES-MAIN';
     const text = String(body.text || '').trim();
     const forcedMode = body.routerMode || 'AUTO';
@@ -252,7 +253,7 @@ export async function POST(req) {
 
     const commonRules = [
       'КОНСТИТУЦИЯ XIOX OS v7.2:',
-      '1. Ты никогда не имеешь права менять свой собственный код (blondie-core) и Мастер-Пульт. Если видишь способ улучшить свой код или интерфейс — оформи блок [[SELF_PATCH_PROPOSAL: Название]] ... [[/SELF_PATCH_PROPOSAL]] для передачи Главном Архитектору на аудит.',
+      '1. Ты никогда не имеешь права менять свой собственный код (blondie-core) и Мастер-Пульт. Если видишь способ улучшить свой код или интерфейс — оформи блок [[SELF_PATCH_PROPOSAL: Название]] ... [[/SELF_PATCH_PROPOSAL]] для передачи Главному Архитектору на аудит.',
       '2. Любые изменения таблиц XIOX (Корзина 1) или модулей Оркестратора components/orchestrator/* (Корзина 2) оформляй в [[CANVAS: Заголовок]] ... [[/CANVAS]] с понятным описанием и строгими командами:',
       '   - [[APPEND: УЗЕЛ | ИМЯ_ЛИСТА | Знач1 | Знач2]]',
       '   - [[DIRECTIVE: DIR-XXX | SCOPE | Текст правила]]',
@@ -294,29 +295,23 @@ export async function POST(req) {
     } else {
       let rolePrompt = '';
       let chain = ['gemini-3.1-flash-lite-preview', 'gemini-3-flash-preview', 'gemini-2.5-flash'];
-
       if (route === 'COO_DB') {
-        roleLabel = '🟢 COO Офаким';
-        usedTemp = 0.05;
-        rolePrompt = 'Ты — Блонди, COO XIOX. Отвечай предельно точно по цифрам, остаткам, партиям и логистике из базы Postgres. Не выдумывай цифры.\n' + commonRules;
+        roleLabel = '🟢 COO Офаким'; usedTemp = 0.05;
+        rolePrompt = 'Ты — Блонди, COO XIOX. Отвечай предельно точно по цифрам, остаткам, партиям и логистике из базы Postgres.\n' + commonRules;
       } else if (route === 'RND_ARCH') {
-        roleLabel = '🟣 Глава R&D и Архитектор';
-        usedTemp = 0.25;
+        roleLabel = '🟣 Глава R&D и Архитектор'; usedTemp = 0.25;
         chain = ['gemini-3-flash-preview', 'gemini-2.5-pro', 'gemini-2.5-flash'];
-        rolePrompt = 'Ты — Глава R&D и Системный Архитектор XIOX. Глубоко прорабатывай инженерные задачи, материалы, лабораторные тесты и патчи. Обязательно проверяй Кладбище идей.\n' + commonRules;
+        rolePrompt = 'Ты — Глава R&D и Системный Архитектор XIOX. Глубоко прорабатывай инженерные задачи, материалы, лабораторные тесты и патчи. Проверяй Кладбище идей.\n' + commonRules;
       } else if (route === 'BRAND') {
-        roleLabel = '🟠 Глава Бренда BRAND-01';
-        usedTemp = 0.45;
+        roleLabel = '🟠 Глава Бренда BRAND-01'; usedTemp = 0.45;
         chain = ['gemini-3-flash-preview', 'gemini-2.5-flash'];
-        rolePrompt = 'Ты — Глава Бренда и Коммерции XIOX (США). Фокусируйся на продукте, упаковке, позиционировании и клиентском опыте без смешивания с заводской механикой.\n' + commonRules;
+        rolePrompt = 'Ты — Глава Бренда и Коммерции XIOX (США). Фокусируйся на продукте, упаковке, позиционировании и клиентском опыте.\n' + commonRules;
       } else {
-        roleLabel = '🩷 Блонди';
-        usedTemp = 0.85;
+        roleLabel = '🩷 Блонди'; usedTemp = 0.85;
         rolePrompt = 'Ты — Блонди, живой, остроумный и обаятельный партнёр Основателя XIOX. На общие и бытовые вопросы отвечай свободно, ярко и с юмором из общих знаний, без канцелярита и без слова [ПУСТО].\n' + commonRules;
       }
-
       const res = await callGeminiWithFallback(chain, rolePrompt, historyContents, usedTemp);
-      if (!res.ok) return NextResponse.json({ ok: false, error: res.error }, { status: 200 });
+      if (!res.ok) return packResp({ ok: false, error: res.error });
       finalReply = res.text;
       usedModel = res.usedModel;
     }
@@ -327,7 +322,6 @@ export async function POST(req) {
     if (canvasMatch) {
       const cTitle = canvasMatch.at(1).trim();
       const cBody = canvasMatch.at(2).trim();
-
       for (const m of cBody.matchAll(/\[\[DIRECTIVE:\s*([^|]+)\|\s*([^|]+)\|\s*(.+)\]\]/gi)) {
         cmds.push({ type: 'DIRECTIVE', dir_id: m.at(1).trim(), scope: m.at(2).trim(), rule_text: m.at(3).trim() });
       }
@@ -337,21 +331,18 @@ export async function POST(req) {
       for (const m of cBody.matchAll(/\[\[ORCHESTRATOR_UI:\s*([^\]]+)\]\]([\s\S]*?)\[\[\/ORCHESTRATOR_UI\]\]/gi)) {
         cmds.push({ type: 'ORCHESTRATOR_UI', file_path: m.at(1).trim(), code: m.at(2).trim() });
       }
-
       if (cmds.length > 0) {
         generatedPin = String(Math.floor(100000 + Math.random() * 900000));
-        const patchId = 'PATCH-' + Date.now();
         await db.from('xiox_patches').insert({
-          patch_id: patchId,
+          patch_id: 'PATCH-' + Date.now(),
           session_id: ses,
-                    target_basket: cmds.some(c => c.type === 'ORCHESTRATOR_UI') ? 'ORCHESTRATOR_DECK' : 'XIOX_VAULT',
+          target_basket: cmds.some(c => c.type === 'ORCHESTRATOR_UI') ? 'ORCHESTRATOR_DECK' : 'XIOX_VAULT',
           description: cTitle,
           payload_json: cmds,
           pin_code: generatedPin,
           status: 'PENDING_PIN'
         });
       }
-
       const { data: lastV } = await db.from('xiox_canvas_history').select('version_num').eq('session_id', ses).order('version_num', { ascending: false }).limit(1).maybeSingle();
       await db.from('xiox_canvas_history').insert({
         session_id: ses,
@@ -366,13 +357,8 @@ export async function POST(req) {
     const badgeHeader = '[' + roleLabel + ' · ' + usedModel + ' · T=' + usedTemp + ' · ' + sourceBadge + ']\n';
     await db.from('xiox_chat_history').insert({ session_id: ses, role: 'model', model: usedModel, message: badgeHeader + finalReply });
 
-    return NextResponse.json({
-      ok: true,
-      reply: finalReply,
-      meta: { roleLabel, usedModel, usedTemp, sourceBadge, generatedPin }
-    });
+    return packResp({ ok: true, reply: finalReply, meta: { roleLabel, usedModel, usedTemp, sourceBadge, generatedPin } });
   } catch (e) {
-    return NextResponse.json({ ok: false, error: 'Server err: ' + e.message }, { status: 200 });
+    return packResp({ ok: false, error: 'Server err: ' + e.message });
   }
 }
-
