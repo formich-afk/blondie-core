@@ -33,6 +33,7 @@ export default function BlondieMasterConsole() {
   const isSpeakingRef = useRef(false);
   const listenModeRef = useRef('OFF');
   const chatEndRef = useRef(null);
+  const cooldownUntilRef = useRef(0);
 
   useEffect(() => { listenModeRef.current = listenMode; }, [listenMode]);
   useEffect(() => { isSpeakingRef.current = isSpeaking; }, [isSpeaking]);
@@ -67,46 +68,26 @@ export default function BlondieMasterConsole() {
       setStatusLog(e.message);
     }
   }
-  function shutUpNow() {
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
+    function hardStopMic() {
+    if (recogRef.current) {
+      try { recogRef.current.onend = null; recogRef.current.stop(); } catch (_) {}
+      recogRef.current = null;
     }
-    setIsSpeaking(false);
-    isSpeakingRef.current = false;
-    setAvatarState(listenModeRef.current === 'OFF' ? 'SLEEP' : 'LISTENING');
   }
 
-  function speakOnce(rawText) {
-    if (typeof window === 'undefined' || !window.speechSynthesis) return;
-    window.speechSynthesis.cancel();
-    const clean = String(rawText || '').replace(/\[\[[\s\S]*?\]\]/g, '').replace(/[#*`_]/g, '').slice(0, 700);
-    if (!clean.trim()) return;
-    const u = new SpeechSynthesisUtterance(clean);
-    u.lang = 'ru-RU';
-    u.rate = 1.06;
-    u.onstart = () => { setIsSpeaking(true); isSpeakingRef.current = true; setAvatarState('SPEAKING'); };
-    u.onend = () => { setIsSpeaking(false); isSpeakingRef.current = false; setAvatarState(listenModeRef.current === 'OFF' ? 'SLEEP' : 'LISTENING'); };
-    u.onerror = () => { setIsSpeaking(false); isSpeakingRef.current = false; setAvatarState(listenModeRef.current === 'OFF' ? 'SLEEP' : 'LISTENING'); };
-    window.speechSynthesis.speak(u);
-  }
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
+  function startMicLoop() {
+    if (typeof window === 'undefined' || listenModeRef.current === 'OFF' || isSpeakingRef.current) return;
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) return;
-    if (listenMode === 'OFF') {
-      if (recogRef.current) { try { recogRef.current.stop(); } catch (_) {} recogRef.current = null; }
-      if (!isSpeakingRef.current) setAvatarState('SLEEP');
-      return;
-    }
+    hardStopMic();
     const r = new SR();
     r.lang = 'ru-RU';
     r.continuous = true;
     r.interimResults = false;
     r.onstart = () => { if (!isSpeakingRef.current) setAvatarState('LISTENING'); };
     r.onresult = (ev) => {
-      if (isSpeakingRef.current) return;
-      const last = ev.results[ev.results.length - 1][0].transcript.trim();
+      if (isSpeakingRef.current || Date.now() < cooldownUntilRef.current) return;
+      const last = ev.results[ev.results.length - 1].transcript.trim();
       if (!last) return;
       if (listenModeRef.current === 'WAKE') {
         if (!/^блонди[\s,!?.-]*/i.test(last)) return;
@@ -117,14 +98,34 @@ export default function BlondieMasterConsole() {
       }
     };
     r.onend = () => {
-      if (listenModeRef.current !== 'OFF') { try { r.start(); } catch (_) {} }
+      if (listenModeRef.current !== 'OFF' && !isSpeakingRef.current) {
+        setTimeout(() => startMicLoop(), 300);
+      }
     };
     recogRef.current = r;
     try { r.start(); } catch (_) {}
-    return () => { try { r.stop(); } catch (_) {} };
+  }
+
+  function shutUpNow() {
+    if (typeof window !== 'undefined' && window.speechSynthesis) window.speechSynthesis.cancel();
+    setIsSpeaking(false);
+    isSpeakingRef.current = false;
+    cooldownUntilRef.current = Date.now() + 900;
+    setAvatarState(listenModeRef.current === 'OFF' ? 'SLEEP' : 'LISTENING');
+    if (listenModeRef.current !== 'OFF') setTimeout(() => startMicLoop(), 950);
+  }
+
+  useEffect(() => {
+    if (listenMode === 'OFF') {
+      hardStopMic();
+      if (!isSpeakingRef.current) setAvatarState('SLEEP');
+    } else {
+      startMicLoop();
+    }
+    return () => hardStopMic();
   }, [listenMode, activeSession]);
 
-  async function sendMessage(overrideText, fromVoice = false) {
+   async function sendMessage(overrideText, fromVoice = false) {
     const msg = String(overrideText !== undefined ? overrideText : inputText).trim();
     if (!msg) return;
     if (overrideText === undefined) setInputText('');
@@ -140,7 +141,7 @@ export default function BlondieMasterConsole() {
       if (!j.ok) { setAvatarState('ERROR'); setStatusLog(j.error || 'Ошибка'); return; }
       if (j.meta?.sourceBadge) setSourceBadge(j.meta.sourceBadge);
       await loadState(pass, activeSession);
-      if (fromVoice || listenModeRef.current !== 'OFF') speakOnce(j.reply);
+      if (fromVoice || listenModeRef.current !== 'OFF') speakByRole(j.reply, j.meta?.roleLabel);
     } catch (e) {
       setAvatarState('ERROR');
       setStatusLog(e.message);
@@ -225,9 +226,10 @@ export default function BlondieMasterConsole() {
   }
 
   const activeSheet = sheets.find(s => (s.node_key + '::' + s.sheet_name) === selectedSheetKey);
-  function speakByRole(rawText, roleLabel = '') {
+    function speakByRole(rawText, roleLabel = '') {
     if (typeof window === 'undefined' || !window.speechSynthesis) return;
     window.speechSynthesis.cancel();
+    hardStopMic();
     const clean = String(rawText || '').replace(/\[\[[\s\S]*?\]\]/g, '').replace(/[#*`_]/g, '').slice(0, 750);
     if (!clean.trim()) return;
     const voices = window.speechSynthesis.getVoices().filter(v => /ru/i.test(v.lang));
@@ -246,9 +248,18 @@ export default function BlondieMasterConsole() {
       u.voice = voices.find(v => /milena|elena|female/i.test(v.name)) || voices.at(0) || null;
       u.pitch = 1.15; u.rate = 1.08;
     }
-    u.onstart = () => { setIsSpeaking(true); isSpeakingRef.current = true; setAvatarState('SPEAKING'); };
-    u.onend = () => { setIsSpeaking(false); isSpeakingRef.current = false; setAvatarState(listenModeRef.current === 'OFF' ? 'SLEEP' : 'LISTENING'); };
-    u.onerror = () => { setIsSpeaking(false); isSpeakingRef.current = false; setAvatarState(listenModeRef.current === 'OFF' ? 'SLEEP' : 'LISTENING'); };
+    u.onstart = () => { hardStopMic(); setIsSpeaking(true); isSpeakingRef.current = true; setAvatarState('SPEAKING'); };
+    u.onend = () => {
+      setIsSpeaking(false); isSpeakingRef.current = false;
+      cooldownUntilRef.current = Date.now() + 1200;
+      setAvatarState(listenModeRef.current === 'OFF' ? 'SLEEP' : 'LISTENING');
+      if (listenModeRef.current !== 'OFF') setTimeout(() => startMicLoop(), 1250);
+    };
+    u.onerror = () => {
+      setIsSpeaking(false); isSpeakingRef.current = false;
+      setAvatarState(listenModeRef.current === 'OFF' ? 'SLEEP' : 'LISTENING');
+      if (listenModeRef.current !== 'OFF') setTimeout(() => startMicLoop(), 1000);
+    };
     window.speechSynthesis.speak(u);
   }
 
