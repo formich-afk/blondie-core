@@ -117,22 +117,31 @@ export async function POST(req) {
     const db = getDb();
     const contentType = req.headers.get('content-type') || '';
 
-    if (contentType.includes('multipart/form-data')) {
+        if (contentType.includes('multipart/form-data')) {
       const form = await req.formData();
       const file = form.get('file');
       if (!file) return packResp({ ok: false, error: 'Файл не выбран' }, 400);
+      const fname = String(file.name || '').toUpperCase();
+      let defaultNode = 'STUDIO-00';
+      if (fname.includes('CORE-00') || fname.includes('CANON')) defaultNode = 'CORE-00';
+      else if (fname.includes('REACTOR-01') || fname.includes('OFAQIM')) defaultNode = 'REACTOR-01';
+      else if (fname.includes('REACTOR-02') || fname.includes('PACKAGING')) defaultNode = 'REACTOR-02-US';
+      else if (fname.includes('BRAND-01') || fname.includes('TRADE')) defaultNode = 'BRAND-01';
+
       const wb = XLSX.read(Buffer.from(await file.arrayBuffer()), { type: 'buffer' });
       let imported = 0;
       for (const sName of wb.SheetNames) {
         if (sName === '_SYS_CACHE' || sName === 'SYSTEM_CODE' || sName === 'CHAT_HISTORY') continue;
         const rows = XLSX.utils.sheet_to_json(wb.Sheets[sName], { header: 1, defval: '' });
-        let nodeKey = 'STUDIO-00', pureName = sName;
+        let nodeKey = defaultNode, pureName = sName;
         const m = sName.match(/^\[([^\]]+)\]\s*(.+)$/);
         if (m) { nodeKey = m.at(1).trim(); pureName = m.at(2).trim(); }
         await db.from('xiox_sheets').upsert({ node_key: nodeKey, sheet_name: pureName, rows_json: rows, updated_at: new Date().toISOString() }, { onConflict: 'node_key,sheet_name' });
         imported++;
       }
-      return packResp({ ok: true, imported });
+      return packResp({ ok: true, imported, node: defaultNode });
+    }
+
     }
     const body = await req.json();
     const { action } = body;
