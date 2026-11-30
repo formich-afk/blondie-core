@@ -55,10 +55,14 @@ export default function BlondieMasterConsole() {
     return raw;
   }
 
-  async function loadState(pw, sid) {
+    async function loadState(pw, sid) {
     try {
       setAvatarState('THINKING');
-      const j = await erpFetch('/api/ledger/sync?sessionId=' + encodeURIComponent(sid) + '&pass=' + encodeURIComponent(pw));
+      const j = await erpFetch('/api/ledger/sync?pass=' + encodeURIComponent(pw), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: packReq({ action: 'LOAD_STATE', sessionId: sid })
+      });
       if (!j.ok) { setAvatarState('ERROR'); setStatusLog(j.error || 'Ошибка входа'); return; }
       setAuthed(true);
       localStorage.setItem('xiox_owner_pass', pw);
@@ -79,6 +83,7 @@ export default function BlondieMasterConsole() {
       setStatusLog(e.message);
     }
   }
+
 
   function hardStopMic() {
     if (recogRef.current) {
@@ -257,11 +262,16 @@ export default function BlondieMasterConsole() {
     await loadState(pass, activeSession);
   }
 
-  async function openXray() {
-    const j = await erpFetch('/api/ledger/sync?mode=xray&pass=' + encodeURIComponent(pass));
+    async function openXray() {
+    const j = await erpFetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: packReq({ action: 'XRAY' })
+    });
     setXrayData(j);
     setScreen('XRAY');
   }
+
   if (!authed) {
     return (
       <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
