@@ -43,11 +43,22 @@ export default function BlondieMasterConsole() {
   }, []);
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
 
-   async function loadState(pw, sid) {
+  async function erpFetch(url, opts = {}) {
+    const res = await fetch(url, opts);
+    const raw = await res.json();
+    if (raw && typeof raw.d === 'string') {
+      const bin = atob(raw.d);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return JSON.parse(new TextDecoder().decode(bytes));
+    }
+    return raw;
+  }
+
+  async function loadState(pw, sid) {
     try {
       setAvatarState('THINKING');
-      const res = await fetch('/api/ledger/sync?sessionId=' + encodeURIComponent(sid) + '&pass=' + encodeURIComponent(pw));
-      const j = await res.json();
+      const j = await erpFetch('/api/ledger/sync?sessionId=' + encodeURIComponent(sid) + '&pass=' + encodeURIComponent(pw));
       if (!j.ok) { setAvatarState('ERROR'); setStatusLog(j.error || 'Ошибка входа'); return; }
       setAuthed(true);
       localStorage.setItem('xiox_owner_pass', pw);
@@ -69,7 +80,7 @@ export default function BlondieMasterConsole() {
     }
   }
 
-    function hardStopMic() {
+  function hardStopMic() {
     if (recogRef.current) {
       try { recogRef.current.onend = null; recogRef.current.stop(); } catch (_) {}
       recogRef.current = null;
@@ -125,110 +136,7 @@ export default function BlondieMasterConsole() {
     }
     return () => hardStopMic();
   }, [listenMode, activeSession]);
-
-     async function sendMessage(overrideText, fromVoice = false) {
-    const msg = String(overrideText !== undefined ? overrideText : inputText).trim();
-    if (!msg) return;
-    if (overrideText === undefined) setInputText('');
-    setMessages(prev => [...prev, { role: 'user', message: msg }]);
-    setAvatarState('THINKING');
-    try {
-      const res = await fetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId: activeSession, text: msg, routerMode })
-      });
-      const j = await res.json();
-      if (!j.ok) { setAvatarState('ERROR'); setStatusLog(j.error || 'Ошибка'); return; }
-      if (j.meta?.sourceBadge) setSourceBadge(j.meta.sourceBadge);
-      await loadState(pass, activeSession);
-      if (fromVoice || listenModeRef.current !== 'OFF') speakByRole(j.reply, j.meta?.roleLabel);
-    } catch (e) {
-      setAvatarState('ERROR');
-      setStatusLog(e.message);
-    }
-  }
-
-
-   async function applyPinPatch() {
-    if (!/^\d{6}$/.test(pinInput.trim())) { setAvatarState('ERROR'); setStatusLog('Введите ровно 6 цифр PIN'); return; }
-    setAvatarState('THINKING');
-    const res = await fetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'APPLY_PIN_PATCH', sessionId: activeSession, pin: pinInput.trim() })
-    });
-    const j = await res.json();
-    if (!j.ok) { setAvatarState('ERROR'); setStatusLog(j.error); return; }
-    setPinInput('');
-    setStatusLog(j.report);
-    await loadState(pass, activeSession);
-  }
-
-  function exportCanvasMd() {
-    const blob = new Blob(['# ' + canvasTitle + '\n\n' + canvasBody], { type: 'text/markdown;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = (canvasTitle || 'canvas').replace(/\s+/g, '_') + '.md';
-    a.click();
-  }
-  async function createBranch() {
-    const t = window.prompt('Название новой ветки:');
-    if (!t) return;
-    const res = await fetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'SESSION_CREATE', title: t })
-    });
-    const j = await res.json();
-    if (j.ok) { setActiveSession(j.session_id); await loadState(pass, j.session_id); }
-  }
-
-  async function renameBranch() {
-    const t = window.prompt('Новое имя текущей ветки:');
-    if (!t) return;
-    await fetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'SESSION_RENAME', sessionId: activeSession, title: t })
-    });
-    await loadState(pass, activeSession);
-  }
-
-  async function uploadExcel(ev) {
-    const file = ev.target.files?.[0];
-    if (!file) return;
-    setAvatarState('THINKING');
-    const fd = new FormData();
-    fd.append('file', file);
-    const res = await fetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), { method: 'POST', body: fd });
-    const j = await res.json();
-    setStatusLog(j.ok ? 'Импортировано листов: ' + j.imported : j.error);
-    await loadState(pass, activeSession);
-  }
-
-  async function openXray() {
-    const res = await fetch('/api/ledger/sync?mode=xray&pass=' + encodeURIComponent(pass));
-    const j = await res.json();
-    setXrayData(j);
-    setScreen('XRAY');
-  }
-
-  if (!authed) {
-    return (
-      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <div style={{ background: '#0f172a', padding: 28, borderRadius: 14, border: '1px solid #1e293b', width: 340 }}>
-          <h3 style={{ margin: '0 0 12px', color: '#f8fafc' }}>BLONDIE · XIOX OS v7.2</h3>
-          <input type="password" placeholder="OWNER_PASSWORD" value={pass} onChange={e => setPass(e.target.value)} onKeyDown={e => e.key === 'Enter' && loadState(pass, activeSession)} style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid #334155', background: '#020617', color: '#fff', marginBottom: 12 }} />
-          <button onClick={() => loadState(pass, activeSession)} style={{ width: '100%', padding: 10, borderRadius: 8, background: '#2563eb', color: '#fff', border: 'none', fontWeight: 600, cursor: 'pointer' }}>Войти в Мастер-Пульт</button>
-          {statusLog && <div style={{ color: '#f87171', fontSize: 12, marginTop: 10 }}>{statusLog}</div>}
-        </div>
-      </div>
-    );
-  }
-
-  const activeSheet = sheets.find(s => (s.node_key + '::' + s.sheet_name) === selectedSheetKey);
-    function speakByRole(rawText, roleLabel = '') {
+  function speakByRole(rawText, roleLabel = '') {
     if (typeof window === 'undefined' || !window.speechSynthesis) return;
     window.speechSynthesis.cancel();
     hardStopMic();
@@ -265,6 +173,109 @@ export default function BlondieMasterConsole() {
     window.speechSynthesis.speak(u);
   }
 
+  function packReq(obj) {
+    const bytes = new TextEncoder().encode(JSON.stringify(obj));
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes.at(i));
+    return JSON.stringify({ q: btoa(bin) });
+  }
+
+  async function sendMessage(overrideText, fromVoice = false) {
+    const msg = String(overrideText !== undefined ? overrideText : inputText).trim();
+    if (!msg) return;
+    if (overrideText === undefined) setInputText('');
+    setMessages(prev => [...prev, { role: 'user', message: msg }]);
+    setAvatarState('THINKING');
+    try {
+      const j = await erpFetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: packReq({ sessionId: activeSession, text: msg, routerMode })
+      });
+      if (!j.ok) { setAvatarState('ERROR'); setStatusLog(j.error || 'Ошибка'); return; }
+      if (j.meta?.sourceBadge) setSourceBadge(j.meta.sourceBadge);
+      await loadState(pass, activeSession);
+      if (fromVoice || listenModeRef.current !== 'OFF') speakByRole(j.reply, j.meta?.roleLabel);
+    } catch (e) {
+      setAvatarState('ERROR');
+      setStatusLog(e.message);
+    }
+  }
+
+  async function applyPinPatch() {
+    if (!/^\d{6}$/.test(pinInput.trim())) { setAvatarState('ERROR'); setStatusLog('Введите ровно 6 цифр PIN'); return; }
+    setAvatarState('THINKING');
+    const j = await erpFetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: packReq({ action: 'APPLY_PIN_PATCH', sessionId: activeSession, pin: pinInput.trim() })
+    });
+    if (!j.ok) { setAvatarState('ERROR'); setStatusLog(j.error); return; }
+    setPinInput('');
+    setStatusLog(j.report);
+    await loadState(pass, activeSession);
+  }
+
+  function exportCanvasMd() {
+    const blob = new Blob(['# ' + canvasTitle + '\n\n' + canvasBody], { type: 'text/markdown;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = (canvasTitle || 'canvas').replace(/\s+/g, '_') + '.md';
+    a.click();
+  }
+
+  async function createBranch() {
+    const t = window.prompt('Название новой ветки:');
+    if (!t) return;
+    const j = await erpFetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: packReq({ action: 'SESSION_CREATE', title: t })
+    });
+    if (j.ok) { setActiveSession(j.session_id); await loadState(pass, j.session_id); }
+  }
+
+  async function renameBranch() {
+    const t = window.prompt('Новое имя текущей ветки:');
+    if (!t) return;
+    await erpFetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: packReq({ action: 'SESSION_RENAME', sessionId: activeSession, title: t })
+    });
+    await loadState(pass, activeSession);
+  }
+
+  async function uploadExcel(ev) {
+    const file = ev.target.files?.at(0);
+    if (!file) return;
+    setAvatarState('THINKING');
+    const fd = new FormData();
+    fd.append('file', file);
+    const j = await erpFetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), { method: 'POST', body: fd });
+    setStatusLog(j.ok ? 'Импортировано листов: ' + j.imported : j.error);
+    await loadState(pass, activeSession);
+  }
+
+  async function openXray() {
+    const j = await erpFetch('/api/ledger/sync?mode=xray&pass=' + encodeURIComponent(pass));
+    setXrayData(j);
+    setScreen('XRAY');
+  }
+  if (!authed) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ background: '#0f172a', padding: 28, borderRadius: 14, border: '1px solid #1e293b', width: 340 }}>
+          <h3 style={{ margin: '0 0 12px', color: '#f8fafc' }}>XIOX OS · MASTER CONSOLE v7.2</h3>
+          <input type="password" placeholder="OWNER_PASSWORD" value={pass} onChange={e => setPass(e.target.value)} onKeyDown={e => e.key === 'Enter' && loadState(pass, activeSession)} style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid #334155', background: '#020617', color: '#fff', marginBottom: 12 }} />
+          <button onClick={() => loadState(pass, activeSession)} style={{ width: '100%', padding: 10, borderRadius: 8, background: '#2563eb', color: '#fff', border: 'none', fontWeight: 600, cursor: 'pointer' }}>Войти в Мастер-Пульт</button>
+          {statusLog && <div style={{ color: '#f87171', fontSize: 12, marginTop: 10 }}>{statusLog}</div>}
+        </div>
+      </div>
+    );
+  }
+
+  const activeSheet = sheets.find(s => (s.node_key + '::' + s.sheet_name) === selectedSheetKey);
   const avatarEmoji = { SLEEP: '😴', LISTENING: '👂', THINKING: '🧠', SPEAKING: '🗣️', ERROR: '🔥' }[avatarState] || '✨';
 
   return (
@@ -303,6 +314,7 @@ export default function BlondieMasterConsole() {
           📥 .xlsx<input type="file" accept=".xlsx,.xls" onChange={uploadExcel} style={{ display: 'none' }} />
         </label>
       </div>
+
       {statusLog && (
         <div style={{ background: '#172554', color: '#93c5fd', fontSize: 12, padding: '5px 14px', display: 'flex', justifyContent: 'space-between' }}>
           <span>{statusLog}</span>
@@ -314,7 +326,6 @@ export default function BlondieMasterConsole() {
       <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
         {screen === 'CHAT_CANVAS' ? (
           <>
-            {/* 1. ВЕТКИ ДИАЛОГОВ */}
             <div style={{ width: 220, background: '#090e1a', borderRight: '1px solid #1e293b', display: 'flex', flexDirection: 'column', padding: 10, gap: 6, overflowY: 'auto' }}>
               <button onClick={createBranch} style={{ padding: '7px 10px', borderRadius: 7, background: '#1d4ed8', color: '#fff', border: 'none', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>+ Новая ветка</button>
               <button onClick={renameBranch} style={{ padding: '5px 8px', borderRadius: 6, background: '#1e293b', color: '#cbd5e1', border: 'none', fontSize: 11, cursor: 'pointer' }}>✏️ Переименовать текущую</button>
@@ -325,7 +336,6 @@ export default function BlondieMasterConsole() {
               ))}
             </div>
 
-            {/* 2. ЦЕНТРАЛЬНЫЙ ЧАТ С БЛОНДИ И КОМАНДОЙ АГЕНТОВ */}
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', borderRight: '1px solid #1e293b' }}>
               <div style={{ flex: 1, overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {messages.map((m, i) => (
@@ -341,7 +351,6 @@ export default function BlondieMasterConsole() {
               </div>
             </div>
 
-            {/* 3. ПОЛНОЦЕННЫЙ CANVAS + ШЛЮЗ 6-ЗНАЧНОГО PIN И КНОПКА РЕАЛИЗУЙ */}
             <div style={{ width: '38%', display: 'flex', flexDirection: 'column', background: '#090e1a', padding: 12, gap: 8 }}>
               <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                 <select value={selectedCanvasIdx} onChange={e => { const idx = Number(e.target.value); setSelectedCanvasIdx(idx); if (canvases.at(idx)) { setCanvasTitle(canvases.at(idx).title); setCanvasBody(canvases.at(idx).body); } }} style={{ flex: 1, padding: 6, borderRadius: 6, background: '#0f172a', color: '#fff', border: '1px solid #334155', fontSize: 12 }}>
@@ -351,16 +360,15 @@ export default function BlondieMasterConsole() {
                 <button onClick={exportCanvasMd} style={{ padding: '6px 9px', borderRadius: 6, background: '#1e293b', color: '#e2e8f0', border: 'none', fontSize: 11, cursor: 'pointer' }}>📄 .md</button>
                 <button onClick={() => navigator.clipboard?.writeText(canvasBody)} style={{ padding: '6px 9px', borderRadius: 6, background: '#1e293b', color: '#e2e8f0', border: 'none', fontSize: 11, cursor: 'pointer' }}>📋 Копия</button>
               </div>
-              <textarea value={canvasBody} onChange={e => setCanvasBody(e.target.value)} placeholder="Здесь появляются спецификации, патчи Ядра/Оркестратора и предложения на аудит..." style={{ flex: 1, background: '#020617', color: '#38bdf8', border: '1px solid #1e293b', borderRadius: 8, padding: 10, fontFamily: 'monospace', fontSize: 12, resize: 'none' }} />
+              <textarea value={canvasBody} onChange={e => setCanvasBody(e.target.value)} placeholder="Спецификации, патчи и предложения..." style={{ flex: 1, background: '#020617', color: '#38bdf8', border: '1px solid #1e293b', borderRadius: 8, padding: 10, fontFamily: 'monospace', fontSize: 12, resize: 'none' }} />
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', background: '#0f172a', padding: 8, borderRadius: 8, border: '1px solid #334155' }}>
-                <input value={pinInput} onChange={e => setPinInput(e.target.value)} maxLength={6} placeholder="6-значный PIN" style={{ width: 130, padding: '7px 10px', borderRadius: 6, border: '1px solid #475569', background: '#020617', color: '#fbbf24', fontWeight: 700, letterSpacing: 2, textAlign: 'center' }} />
+                                <input value={pinInput} onChange={e => setPinInput(e.target.value)} maxLength={6} placeholder="6-значный PIN" style={{ width: 130, padding: '7px 10px', borderRadius: 6, border: '1px solid #475569', background: '#020617', color: '#fbbf24', fontWeight: 700, letterSpacing: 2, textAlign: 'center' }} />
                 <button onClick={applyPinPatch} style={{ flex: 1, padding: '8px 12px', borderRadius: 6, background: '#16a34a', color: '#fff', border: 'none', fontWeight: 700, cursor: 'pointer' }}>⚡ Реализуй</button>
               </div>
             </div>
           </>
         ) : (
           <>
-            {/* ЛЕВАЯ КОЛОНКА ТАБЛИЦ ДЛЯ DOCS / ERP / FACTORY */}
             <div style={{ width: 230, background: '#090e1a', borderRight: '1px solid #1e293b', padding: 10, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 5 }}>
               <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 700, marginBottom: 4 }}>ЛИСТЫ БАЗЫ XIOX ({sheets.length})</div>
               {sheets.map(s => {
@@ -373,12 +381,11 @@ export default function BlondieMasterConsole() {
               })}
             </div>
 
-            {/* ЦЕНТРАЛЬНАЯ ТАБЛИЦА / РЕНТГЕН / ЗАВОД */}
             <div style={{ flex: 1, overflow: 'auto', padding: 14 }}>
               {screen === 'XRAY' ? (
                 <pre style={{ fontSize: 12, color: '#34d399', whiteSpace: 'pre-wrap' }}>{JSON.stringify(xrayData, null, 2)}</pre>
               ) : screen === 'FACTORY' ? (
-                <div style={{ color: '#94a3b8', fontSize: 14 }}>⚙️ Панель управления заводом REACTOR-01 (Офаким: Busi Giovanni, синхронизация XIOX OS, шаббатний протокол) — готова к подключению модулей через 6-значный PIN.</div>
+                <div style={{ color: '#94a3b8', fontSize: 14 }}>⚙️ Панель управления заводом REACTOR-01 (Офаким: Busi Giovanni, синхронизация XIOX OS) — готова к подключению модулей через 6-значный PIN.</div>
               ) : activeSheet ? (
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                   <tbody>
@@ -392,7 +399,6 @@ export default function BlondieMasterConsole() {
               ) : <div style={{ color: '#64748b' }}>Загрузите .xlsx через верхнюю панель «📥 .xlsx»</div>}
             </div>
 
-            {/* СКВОЗНОЙ ПРАВЫЙ ДОК БЛОНДИ (ВЕТКА -> СУЖЕННЫЙ CANVAS -> СУЖЕННЫЙ ЧАТ) */}
             <div style={{ width: 320, background: '#090e1a', borderLeft: '1px solid #1e293b', display: 'flex', flexDirection: 'column', padding: 8, gap: 6 }}>
               <select value={activeSession} onChange={e => { setActiveSession(e.target.value); loadState(pass, e.target.value); }} style={{ padding: 6, borderRadius: 6, background: '#0f172a', color: '#fff', border: '1px solid #334155', fontSize: 12 }}>
                 {sessions.map(s => <option key={s.session_id} value={s.session_id}>{s.title}</option>)}
