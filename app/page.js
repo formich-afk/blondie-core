@@ -43,26 +43,15 @@ export default function BlondieMasterConsole() {
   }, []);
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
 
-  async function erpFetch(url, opts = {}) {
-    const res = await fetch(url, opts);
-    const raw = await res.json();
-    if (raw && typeof raw.d === 'string') {
-      const bin = atob(raw.d);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      return JSON.parse(new TextDecoder().decode(bytes));
-    }
-    return raw;
-  }
-
     async function loadState(pw, sid) {
     try {
       setAvatarState('THINKING');
-      const j = await erpFetch('/api/ledger/sync?pass=' + encodeURIComponent(pw), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: packReq({ action: 'LOAD_STATE', sessionId: sid })
+      const res = await fetch('/api/xiox', {
+        method: 'GET',
+        headers: { 'x-xiox-pass': pw, 'x-xiox-session': sid || 'SES-MAIN' }
       });
+      if (res.status === 401) { setAvatarState('ERROR'); setStatusLog('Неверный пароль владельца'); return; }
+      const j = await res.json();
       if (!j.ok) { setAvatarState('ERROR'); setStatusLog(j.error || 'Ошибка входа'); return; }
       setAuthed(true);
       localStorage.setItem('xiox_owner_pass', pw);
@@ -178,25 +167,19 @@ export default function BlondieMasterConsole() {
     window.speechSynthesis.speak(u);
   }
 
-  function packReq(obj) {
-    const bytes = new TextEncoder().encode(JSON.stringify(obj));
-    let bin = '';
-    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes.at(i));
-    return JSON.stringify({ q: btoa(bin) });
-  }
-
-  async function sendMessage(overrideText, fromVoice = false) {
+    async function sendMessage(overrideText, fromVoice = false) {
     const msg = String(overrideText !== undefined ? overrideText : inputText).trim();
     if (!msg) return;
     if (overrideText === undefined) setInputText('');
     setMessages(prev => [...prev, { role: 'user', message: msg }]);
     setAvatarState('THINKING');
     try {
-      const j = await erpFetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), {
+      const res = await fetch('/api/xiox', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: packReq({ sessionId: activeSession, text: msg, routerMode })
+        headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass },
+        body: JSON.stringify({ sessionId: activeSession, text: msg, routerMode })
       });
+      const j = await res.json();
       if (!j.ok) { setAvatarState('ERROR'); setStatusLog(j.error || 'Ошибка'); return; }
       if (j.meta?.sourceBadge) setSourceBadge(j.meta.sourceBadge);
       await loadState(pass, activeSession);
@@ -210,11 +193,12 @@ export default function BlondieMasterConsole() {
   async function applyPinPatch() {
     if (!/^\d{6}$/.test(pinInput.trim())) { setAvatarState('ERROR'); setStatusLog('Введите ровно 6 цифр PIN'); return; }
     setAvatarState('THINKING');
-    const j = await erpFetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), {
+    const res = await fetch('/api/xiox', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: packReq({ action: 'APPLY_PIN_PATCH', sessionId: activeSession, pin: pinInput.trim() })
+      headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass },
+      body: JSON.stringify({ action: 'APPLY_PIN_PATCH', sessionId: activeSession, pin: pinInput.trim() })
     });
+    const j = await res.json();
     if (!j.ok) { setAvatarState('ERROR'); setStatusLog(j.error); return; }
     setPinInput('');
     setStatusLog(j.report);
@@ -232,21 +216,22 @@ export default function BlondieMasterConsole() {
   async function createBranch() {
     const t = window.prompt('Название новой ветки:');
     if (!t) return;
-    const j = await erpFetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), {
+    const res = await fetch('/api/xiox', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: packReq({ action: 'SESSION_CREATE', title: t })
+      headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass },
+      body: JSON.stringify({ action: 'SESSION_CREATE', title: t })
     });
+    const j = await res.json();
     if (j.ok) { setActiveSession(j.session_id); await loadState(pass, j.session_id); }
   }
 
   async function renameBranch() {
     const t = window.prompt('Новое имя текущей ветки:');
     if (!t) return;
-    await erpFetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), {
+    await fetch('/api/xiox', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: packReq({ action: 'SESSION_RENAME', sessionId: activeSession, title: t })
+      headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass },
+      body: JSON.stringify({ action: 'SESSION_RENAME', sessionId: activeSession, title: t })
     });
     await loadState(pass, activeSession);
   }
@@ -257,17 +242,15 @@ export default function BlondieMasterConsole() {
     setAvatarState('THINKING');
     const fd = new FormData();
     fd.append('file', file);
-    const j = await erpFetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), { method: 'POST', body: fd });
+    const res = await fetch('/api/xiox', { method: 'POST', headers: { 'x-xiox-pass': pass }, body: fd });
+    const j = await res.json();
     setStatusLog(j.ok ? 'Импортировано листов: ' + j.imported : j.error);
     await loadState(pass, activeSession);
   }
 
-    async function openXray() {
-    const j = await erpFetch('/api/ledger/sync?pass=' + encodeURIComponent(pass), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: packReq({ action: 'XRAY' })
-    });
+  async function openXray() {
+    const res = await fetch('/api/xiox?mode=xray', { headers: { 'x-xiox-pass': pass } });
+    const j = await res.json();
     setXrayData(j);
     setScreen('XRAY');
   }
