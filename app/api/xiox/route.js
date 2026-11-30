@@ -7,16 +7,16 @@ function getDb() {
 }
 
 function packResp(obj, status = 200) {
-  const b64 = Buffer.from(JSON.stringify(obj), 'utf8').toString('base64');
-  return NextResponse.json({ d: b64 }, { status });
+  return NextResponse.json(obj, { status });
 }
 
 function checkAuth(req) {
   const expected = process.env.OWNER_PASSWORD || '';
   if (!expected) return true;
   const u = new URL(req.url);
-  return (u.searchParams.get('pass') || req.headers.get('x-xiox-pass') || '') === expected;
+  return (req.headers.get('x-xiox-pass') || u.searchParams.get('pass') || '') === expected;
 }
+
 
 function makeGeminiUrl(modelName, apiKey) {
   const proto = ['ht', 'tps', '://'].join('');
@@ -133,9 +133,7 @@ export async function POST(req) {
       }
       return packResp({ ok: true, imported });
     }
-
-    const rawBody = await req.json();
-    const body = rawBody.q ? JSON.parse(Buffer.from(rawBody.q, 'base64').toString('utf8')) : rawBody;
+    const body = await req.json();
     const { action } = body;
 
     if (action === 'XRAY') {
