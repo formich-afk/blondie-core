@@ -88,6 +88,9 @@ export async function GET(req) {
         recent_patches: patches || []
       });
     }
+    if (sessionId === 'SES-MAIN') {
+      await db.from('xiox_chat_sessions').upsert({ session_id: 'SES-MAIN', title: 'Главная ветка (Core)' }, { onConflict: 'session_id', ignoreDuplicates: true });
+    }
 
     const { data: sessions } = await db.from('xiox_chat_sessions').select('*').order('updated_at', { ascending: false });
     const { data: nodes } = await db.from('xiox_nodes').select('*').order('node_key');
@@ -312,9 +315,12 @@ export async function POST(req) {
       '   Сервер сам сгенерирует уникальный 6-значный PIN-код для OWNER. Без 6-значного PIN ничего в базы не записывается.',
       '3. ВСЕГДА сверяйся с КЛАДБИЩЕМ ИДЕЙ (GRAVEYARD), чтобы не повторять забракованные решения.',
       '4. Не смешивай технические параметры с финансовой экономикой, если OWNER не попросил об этом явно.',
+      '5. НИКОГДА не пиши в начале ответа служебную строку в квадратных скобках [Роль · модель · T=...], её автоматически добавляет сервер.',
+
       '\nАКТИВНЫЕ ДИРЕКТИВЫ:\n' + (dirs || []).map(d => '- [' + d.dir_id + '] (' + d.scope + '): ' + d.rule_text).join('\n'),
       '\nКЛАДБИЩЕ ИДЕЙ (ВСЕГДА В ПАМЯТИ):\n' + (graveyardDump || 'Записей пока нет'),
       '\nПАМЯТЬ БАЗ XIOX (POSTGRES):\n' + (memDump || 'Базы ожидают импорта .xlsx'),
+      
       archiveBlock
     ].join('\n');
 
@@ -369,7 +375,8 @@ export async function POST(req) {
 
     let generatedPin = '';
     const cmds = [];
-    const canvasMatch = finalReply.match(/\[\[CANVAS:\s*([^\]]+)\]\]([\s\S]*?)\[\[\/CANVAS\]\]/i);
+        const canvasMatch = finalReply.match(/\[\[CANVAS:\s*([^\]]+)\]\]([\s\S]*?)(?:\[\[\/CANVAS\]\]|$)/i);
+
     if (canvasMatch) {
       const cTitle = canvasMatch.at(1).trim();
       const cBody = canvasMatch.at(2).trim();
