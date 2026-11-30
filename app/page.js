@@ -236,17 +236,26 @@ export default function BlondieMasterConsole() {
     await loadState(pass, activeSession);
   }
 
-  async function uploadExcel(ev) {
-    const file = ev.target.files?.at(0);
+   async function uploadExcel(ev) {
+    const file = ev.target.files ? ev.target.files.item(0) : null;
     if (!file) return;
     setAvatarState('THINKING');
-    const fd = new FormData();
-    fd.append('file', file);
-    const res = await fetch('/api/xiox', { method: 'POST', headers: { 'x-xiox-pass': pass }, body: fd });
-    const j = await res.json();
-    setStatusLog(j.ok ? 'Импортировано листов: ' + j.imported : j.error);
-    await loadState(pass, activeSession);
+    setStatusLog('⏳ Импорт ' + file.name + '...');
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch('/api/xiox', { method: 'POST', headers: { 'x-xiox-pass': pass }, body: fd });
+      const j = await res.json();
+      setStatusLog(j.ok ? '✅ Импортировано листов: ' + j.imported + ' (узел ' + (j.node || '') + ')' : '❌ ' + j.error);
+      await loadState(pass, activeSession);
+    } catch (e) {
+      setAvatarState('ERROR');
+      setStatusLog('❌ ' + e.message);
+    } finally {
+      ev.target.value = '';
+    }
   }
+
 
   async function openXray() {
     const res = await fetch('/api/xiox?mode=xray', { headers: { 'x-xiox-pass': pass } });
