@@ -1,0 +1,378 @@
+import { NextResponse } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
+import * as XLSX from 'xlsx';
+
+function getDb() {
+  return createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SECRET_KEY, { auth: { persistSession: false } });
+}
+
+function checkAuth(req) {
+  const expected = process.env.OWNER_PASSWORD || '';
+  if (!expected) return true;
+  const u = new URL(req.url);
+  return (u.searchParams.get('pass') || req.headers.get('x-xiox-pass') || '') === expected;
+}
+
+function makeGeminiUrl(modelName, apiKey) {
+  const proto = ['ht', 'tps', '://'].join('');
+  const domain = ['generative', 'language', '.', 'google', 'apis', '.', 'com'].join('');
+  return proto + domain + ['/v1beta', '/models/', modelName, ':generateContent?key=', apiKey].join('');
+}
+
+async function callGeminiWithFallback(chain, sysPrompt, contents, temp) {
+  const apiKey = String(process.env.GEMINI_API_KEY || '').trim();
+  let lastErr = '';
+  for (const m of chain) {
+    const res = await fetch(makeGeminiUrl(m, apiKey), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: sysPrompt }] },
+        contents,
+        generationConfig: { temperature: temp, maxOutputTokens: 8192 }
+      })
+    });
+    const j = await res.json();
+    if (res.ok) {
+      const txt = (j.candidates || []).at(0)?.content?.parts?.map(p => p.text || '').join('').trim() || '';
+      return { ok: true, text: txt, usedModel: m };
+    }
+    lastErr = 'Gemini (' + res.status + '): ' + (j.error?.message || JSON.stringify(j));
+  }
+  return { ok: false, error: lastErr };
+}
+
+function detectRoute(text, forcedMode) {
+  const t = String(text || '').toLowerCase();
+  if (forcedMode && forcedMode !== 'AUTO') return forcedMode;
+  if (/совет глав|спор глав|консилиум|дебаты/i.test(t)) return 'COUNCIL';
+  if (/архитектур|r&d|rnd|split-toe|нить|лаб|тест|pfas|трибометр|пульт|оркестратор|патч/i.test(t)) return 'RND_ARCH';
+  if (/бренд|brand-01|маркетинг|упаковк|сша|клиент|продаж|цена|позиционир/i.test(t)) return 'BRAND';
+  if (/баз|остат|склад|stock|lot|парти|офаким|катуш|p&l|пошлин|логист|таблиц|директив|wrk|в_работу/i.test(t)) return 'COO_DB';
+  return 'BLONDIE_LIVE';
+}
+
+export async function GET(req) {
+  if (!checkAuth(req)) return NextResponse.json({ ok: false, error: 'UNAUTHORIZED' }, { status: 401 });
+  try {
+    const db = getDb();
+    const u = new URL(req.url);
+    const mode = u.searchParams.get('mode') || '';
+    const sessionId = u.searchParams.get('sessionId') || 'SES-MAIN';
+
+    if (mode === 'xray') {
+      const { data: nodes } = await db.from('xiox_nodes').select('*').order('node_key');
+      const { data: sheets } = await db.from('xiox_sheets').select('node_key, sheet_name, updated_at');
+      const { data: dirs } = await db.from('xiox_directives').select('*');
+      const { data: patches } = await db.from('xiox_patches').select('patch_id, target_basket, status, created_at').order('created_at', { ascending: false }).limit(20);
+      return NextResponse.json({
+        ok: true,
+        xray_time: new Date().toISOString(),
+        env_check: {
+          SUPABASE_URL: Boolean(process.env.SUPABASE_URL),
+          SUPABASE_SECRET_KEY: Boolean(process.env.SUPABASE_SECRET_KEY),
+          GEMINI_API_KEY: Boolean(process.env.GEMINI_API_KEY),
+          OWNER_PASSWORD: Boolean(process.env.OWNER_PASSWORD),
+          GITHUB_TOKEN_ORCHESTRATOR: Boolean(process.env.GITHUB_TOKEN),
+          VERCEL_GIT_COMMIT_SHA: process.env.VERCEL_GIT_COMMIT_SHA || 'local'
+        },
+        nodes: nodes || [],
+        sheets_index: sheets || [],
+        directives: dirs || [],
+        recent_patches: patches || []
+      });
+    }
+
+    const { data: sessions } = await db.from('xiox_chat_sessions').select('*').order('updated_at', { ascending: false });
+    const { data: nodes } = await db.from('xiox_nodes').select('*').order('node_key');
+    const { data: sheets } = await db.from('xiox_sheets').select('node_key, sheet_name, rows_json, updated_at');
+    const { data: dirs } = await db.from('xiox_directives').select('*').eq('status', 'ACTIVE');
+    const { data: msgs } = await db.from('xiox_chat_history').select('*').eq('session_id', sessionId).order('id', { ascending: true }).limit(80);
+    const { data: canvases } = await db.from('xiox_canvas_history').select('*').eq('session_id', sessionId).order('version_num', { ascending: false }).limit(25);
+    const { data: pendingPatches } = await db.from('xiox_patches').select('*').eq('session_id', sessionId).eq('status', 'PENDING_PIN').order('created_at', { ascending: false });
+
+    return NextResponse.json({
+      ok: true,
+      sessions: sessions || [],
+      nodes: nodes || [],
+      sheets: sheets || [],
+      directives: dirs || [],
+      messages: msgs || [],
+      canvases: canvases || [],
+      pendingPatches: pendingPatches || []
+    });
+  } catch (e) {
+    return NextResponse.json({ ok: false, error: e.message }, { status: 500 });
+  }
+}
+
+export async function POST(req) {
+  if (!checkAuth(req)) return NextResponse.json({ ok: false, error: 'UNAUTHORIZED' }, { status: 401 });
+  try {
+    const db = getDb();
+    const contentType = req.headers.get('content-type') || '';
+
+    if (contentType.includes('multipart/form-data')) {
+      const form = await req.formData();
+      const file = form.get('file');
+      if (!file) return NextResponse.json({ ok: false, error: 'Файл не выбран' }, { status: 400 });
+      const wb = XLSX.read(Buffer.from(await file.arrayBuffer()), { type: 'buffer' });
+      let imported = 0;
+      for (const sName of wb.SheetNames) {
+        if (sName === '_SYS_CACHE' || sName === 'SYSTEM_CODE' || sName === 'CHAT_HISTORY') continue;
+        const rows = XLSX.utils.sheet_to_json(wb.Sheets[sName], { header: 1, defval: '' });
+        let nodeKey = 'STUDIO-00', pureName = sName;
+        const m = sName.match(/^\[([^\]]+)\]\s*(.+)$/);
+        if (m) { nodeKey = m.at(1).trim(); pureName = m.at(2).trim(); }
+        await db.from('xiox_sheets').upsert({ node_key: nodeKey, sheet_name: pureName, rows_json: rows, updated_at: new Date().toISOString() }, { onConflict: 'node_key,sheet_name' });
+        imported++;
+      }
+      return NextResponse.json({ ok: true, imported });
+    }
+
+    const body = await req.json();
+    const { action } = body;
+
+    if (action === 'SESSION_CREATE') {
+      const sid = 'SES-' + Date.now();
+      const title = String(body.title || 'Новая ветка').trim();
+      await db.from('xiox_chat_sessions').insert({ session_id: sid, title, summary: '' });
+      return NextResponse.json({ ok: true, session_id: sid, title });
+    }
+
+    if (action === 'SESSION_RENAME') {
+      await db.from('xiox_chat_sessions').update({ title: String(body.title || '').trim(), updated_at: new Date().toISOString() }).eq('session_id', body.sessionId);
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === 'SAVE_CANVAS') {
+      const sid = body.sessionId || 'SES-MAIN';
+      const { data: lastV } = await db.from('xiox_canvas_history').select('version_num').eq('session_id', sid).order('version_num', { ascending: false }).limit(1).maybeSingle();
+      const nextVer = (lastV?.version_num || 0) + 1;
+      await db.from('xiox_canvas_history').insert({
+        session_id: sid,
+        version_num: nextVer,
+        title: body.title || 'Canvas v' + nextVer,
+        body: body.body || '',
+        pin_code: body.pinCode || '',
+        patch_status: body.patchStatus || 'SAVED'
+      });
+      return NextResponse.json({ ok: true, version_num: nextVer });
+    }
+
+    if (action === 'APPLY_PIN_PATCH') {
+      const pin = String(body.pin || '').trim();
+      const sid = body.sessionId || 'SES-MAIN';
+      if (!/^\d{6}$/.test(pin)) return NextResponse.json({ ok: false, error: 'Требуется ровно 6 цифр PIN-кода' }, { status: 200 });
+
+      const { data: patch } = await db.from('xiox_patches').select('*').eq('session_id', sid).eq('pin_code', pin).eq('status', 'PENDING_PIN').maybeSingle();
+      if (!patch) return NextResponse.json({ ok: false, error: 'Неверный 6-значный PIN или патч уже применён' }, { status: 200 });
+
+      const commands = Array.isArray(patch.payload_json) ? patch.payload_json : [];
+      const report = [];
+
+      for (const cmd of commands) {
+        if (cmd.type === 'DIRECTIVE') {
+          const { data: prevDirs } = await db.from('xiox_directives').select('*');
+          await db.from('xiox_core_snapshots').insert({ patch_id: patch.patch_id, basket_name: 'XIOX_VAULT', target_key: 'xiox_directives', snapshot_json: prevDirs || [] });
+          await db.from('xiox_directives').upsert({ dir_id: cmd.dir_id, scope: cmd.scope, rule_text: cmd.rule_text, status: 'ACTIVE' });
+          report.push('✅ Директива ' + cmd.dir_id + ' активирована (слепок сохранён в чёрный ящик)');
+        } else if (cmd.type === 'APPEND') {
+          const nk = String(cmd.node_key || '').toUpperCase();
+          const sn = String(cmd.sheet_name || '').trim();
+          const { data: ex } = await db.from('xiox_sheets').select('rows_json').eq('node_key', nk).eq('sheet_name', sn).maybeSingle();
+          await db.from('xiox_core_snapshots').insert({ patch_id: patch.patch_id, basket_name: 'XIOX_VAULT', target_key: nk + '::' + sn, snapshot_json: ex?.rows_json || [] });
+          const nextRows = ex ? [...ex.rows_json, cmd.values] : [cmd.values];
+          await db.from('xiox_sheets').upsert({ node_key: nk, sheet_name: sn, rows_json: nextRows, updated_at: new Date().toISOString() }, { onConflict: 'node_key,sheet_name' });
+          report.push('✅ Запись добавлена в [' + nk + '] ' + sn + ' (слепок сохранён в чёрный ящик)');
+        } else if (cmd.type === 'ORCHESTRATOR_UI') {
+          const filePath = String(cmd.file_path || '');
+          if (!filePath.startsWith('components/orchestrator/')) {
+            report.push('⛔ ЗАБЛОКИРОВАНО: запись разрешена только в components/orchestrator/*');
+            continue;
+          }
+          const ghToken = process.env.GITHUB_TOKEN || '';
+          if (!ghToken) {
+            report.push('⚠️ GITHUB_TOKEN не задан в Vercel — патч Оркестратора сохранён в очередь');
+            continue;
+          }
+          const ghApi = ['ht', 'tps', '://api.', 'github', '.com/repos/formich-afk/xiox-os-studio/contents/', filePath].join('');
+          const curRes = await fetch(ghApi, { headers: { Authorization: 'Bearer ' + ghToken, Accept: 'application/vnd.github+json' } });
+          const curJson = curRes.ok ? await curRes.json() : null;
+          if (curJson?.content) {
+            await db.from('xiox_core_snapshots').insert({ patch_id: patch.patch_id, basket_name: 'ORCHESTRATOR_DECK', target_key: filePath, snapshot_json: { sha: curJson.sha, content: curJson.content } });
+          }
+          const putRes = await fetch(ghApi, {
+            method: 'PUT',
+            headers: { Authorization: 'Bearer ' + ghToken, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              message: 'OWNER PIN-approved patch: ' + patch.patch_id,
+              content: Buffer.from(String(cmd.code || ''), 'utf8').toString('base64'),
+              sha: curJson?.sha || undefined
+            })
+          });
+          report.push(putRes.ok ? '✅ Модуль Оркестратора ' + filePath + ' задеплоен' : '❌ Ошибка GitHub: ' + putRes.status);
+        }
+      }
+
+      await db.from('xiox_patches').update({ status: 'APPLIED', applied_at: new Date().toISOString() }).eq('patch_id', patch.patch_id);
+      return NextResponse.json({ ok: true, report: report.join('\n') || 'Патч выполнен' });
+    }
+
+    const ses = body.sessionId || 'SES-MAIN';
+    const text = String(body.text || '').trim();
+    const forcedMode = body.routerMode || 'AUTO';
+
+    await db.from('xiox_chat_history').insert({ session_id: ses, role: 'user', model: '', message: text });
+    await db.from('xiox_chat_sessions').update({ updated_at: new Date().toISOString() }).eq('session_id', ses);
+
+    const { data: dirs } = await db.from('xiox_directives').select('*').eq('status', 'ACTIVE');
+    const { data: sheets } = await db.from('xiox_sheets').select('node_key, sheet_name, rows_json');
+    const { data: recentChat } = await db.from('xiox_chat_history').select('role, message').eq('session_id', ses).order('id', { ascending: false }).limit(16);
+
+    const graveyardSheets = (sheets || []).filter(s => /кладбищ|graveyard/i.test(s.sheet_name));
+    const graveyardDump = graveyardSheets.map(s => '[' + s.node_key + '] ' + s.sheet_name + ':\n' + (s.rows_json || []).map(r => r.join(' | ')).join('\n')).join('\n');
+
+    const memDump = (sheets || []).map(s => '=== [' + s.node_key + '] ' + s.sheet_name + ' ===\n' + (s.rows_json || []).slice(0, 70).map((r, i) => 'R' + (i + 1) + ': ' + r.join(' | ')).join('\n')).join('\n\n').slice(0, 120000);
+
+    let archiveBlock = '';
+    let sourceBadge = 'База XIOX';
+    if (/проверь историю чатов/i.test(text)) {
+      sourceBadge = 'Архив чатов';
+      const { data: oldMsgs } = await db.from('xiox_chat_history').select('session_id, role, message, created_at').neq('session_id', ses).order('id', { ascending: false }).limit(60);
+      const { data: oldCanv } = await db.from('xiox_canvas_history').select('session_id, version_num, title, body').neq('session_id', ses).order('id', { ascending: false }).limit(20);
+      archiveBlock = '\n=== АРХИВ ДРУГИХ ВЕТОК И CANVAS (ПО КОМАНДЕ OWNER) ===\n' +
+        (oldMsgs || []).reverse().map(m => '[' + m.session_id + '] ' + m.role + ': ' + m.message).join('\n') +
+        '\n--- Прошлые Canvas ---\n' +
+        (oldCanv || []).map(c => '[' + c.session_id + ' v' + c.version_num + '] ' + c.title + ': ' + String(c.body || '').slice(0, 800)).join('\n');
+    }
+
+    const route = detectRoute(text, forcedMode);
+    if (route === 'BLONDIE_LIVE' && !archiveBlock) sourceBadge = 'Внешний мир';
+
+    const commonRules = [
+      'КОНСТИТУЦИЯ XIOX OS v7.2:',
+      '1. Ты никогда не имеешь права менять свой собственный код (blondie-core) и Мастер-Пульт. Если видишь способ улучшить свой код или интерфейс — оформи блок [[SELF_PATCH_PROPOSAL: Название]] ... [[/SELF_PATCH_PROPOSAL]] для передачи Главном Архитектору на аудит.',
+      '2. Любые изменения таблиц XIOX (Корзина 1) или модулей Оркестратора components/orchestrator/* (Корзина 2) оформляй в [[CANVAS: Заголовок]] ... [[/CANVAS]] с понятным описанием и строгими командами:',
+      '   - [[APPEND: УЗЕЛ | ИМЯ_ЛИСТА | Знач1 | Знач2]]',
+      '   - [[DIRECTIVE: DIR-XXX | SCOPE | Текст правила]]',
+      '   - [[ORCHESTRATOR_UI: components/orchestrator/ИмяФайла.js]] ...код... [[/ORCHESTRATOR_UI]]',
+      '   Сервер сам сгенерирует уникальный 6-значный PIN-код для OWNER. Без 6-значного PIN ничего в базы не записывается.',
+      '3. ВСЕГДА сверяйся с КЛАДБИЩЕМ ИДЕЙ (GRAVEYARD), чтобы не повторять забракованные решения.',
+      '4. Не смешивай технические параметры с финансовой экономикой, если OWNER не попросил об этом явно.',
+      '\nАКТИВНЫЕ ДИРЕКТИВЫ:\n' + (dirs || []).map(d => '- [' + d.dir_id + '] (' + d.scope + '): ' + d.rule_text).join('\n'),
+      '\nКЛАДБИЩЕ ИДЕЙ (ВСЕГДА В ПАМЯТИ):\n' + (graveyardDump || 'Записей пока нет'),
+      '\nПАМЯТЬ БАЗ XIOX (POSTGRES):\n' + (memDump || 'Базы ожидают импорта .xlsx'),
+      archiveBlock
+    ].join('\n');
+
+    const historyContents = (recentChat || []).reverse().map(m => ({
+      role: m.role === 'user' ? 'user' : 'model',
+      parts: [{ text: m.message }]
+    }));
+
+    let finalReply = '';
+    let roleLabel = '';
+    let usedModel = '';
+    let usedTemp = 0.2;
+
+    if (route === 'COUNCIL') {
+      roleLabel = '⚖️ Совет Глав (COO + R&D + Бренд)';
+      usedTemp = 0.3;
+      const [rCoo, rRnd, rBrd] = await Promise.all([
+        callGeminiWithFallback(['gemini-3.1-flash-lite-preview', 'gemini-2.5-flash'], 'Ты — COO XIOX (Офаким, 107 катушек, P&L). Отвечай жёстко по цифрам и фактам из базы (3-4 предложения).\n' + commonRules, historyContents, 0.05),
+        callGeminiWithFallback(['gemini-3-flash-preview', 'gemini-2.5-pro', 'gemini-2.5-flash'], 'Ты — Глава R&D и Системный Архитектор XIOX. Оцени инженерную сторону, риски Gate 1 и сверься с Кладбищем идей (3-4 предложения).\n' + commonRules, historyContents, 0.25),
+        callGeminiWithFallback(['gemini-3-flash-preview', 'gemini-2.5-flash'], 'Ты — Глава Бренда и Коммерции BRAND-01 (США). Оцени ценность для клиента, возвраты и позиционирование (3-4 предложения).\n' + commonRules, historyContents, 0.45)
+      ]);
+      usedModel = rRnd.usedModel || 'gemini-3-flash-preview';
+      finalReply = [
+        '### ⚖️ Консилиум Глав Подразделений XIOX\n',
+        '**🏭 COO (Операции и Цифры, T=0.05):**\n' + (rCoo.text || rCoo.error) + '\n',
+        '**🧬 Глава R&D (Инженерия и Канон, T=0.25):**\n' + (rRnd.text || rRnd.error) + '\n',
+        '**🇺🇸 Глава Бренда (Рынок США, T=0.45):**\n' + (rBrd.text || rBrd.error)
+      ].join('\n');
+    } else {
+      let rolePrompt = '';
+      let chain = ['gemini-3.1-flash-lite-preview', 'gemini-3-flash-preview', 'gemini-2.5-flash'];
+
+      if (route === 'COO_DB') {
+        roleLabel = '🟢 COO Офаким';
+        usedTemp = 0.05;
+        rolePrompt = 'Ты — Блонди, COO XIOX. Отвечай предельно точно по цифрам, остаткам, партиям и логистике из базы Postgres. Не выдумывай цифры.\n' + commonRules;
+      } else if (route === 'RND_ARCH') {
+        roleLabel = '🟣 Глава R&D и Архитектор';
+        usedTemp = 0.25;
+        chain = ['gemini-3-flash-preview', 'gemini-2.5-pro', 'gemini-2.5-flash'];
+        rolePrompt = 'Ты — Глава R&D и Системный Архитектор XIOX. Глубоко прорабатывай инженерные задачи, материалы, лабораторные тесты и патчи. Обязательно проверяй Кладбище идей.\n' + commonRules;
+      } else if (route === 'BRAND') {
+        roleLabel = '🟠 Глава Бренда BRAND-01';
+        usedTemp = 0.45;
+        chain = ['gemini-3-flash-preview', 'gemini-2.5-flash'];
+        rolePrompt = 'Ты — Глава Бренда и Коммерции XIOX (США). Фокусируйся на продукте, упаковке, позиционировании и клиентском опыте без смешивания с заводской механикой.\n' + commonRules;
+      } else {
+        roleLabel = '🩷 Блонди';
+        usedTemp = 0.85;
+        rolePrompt = 'Ты — Блонди, живой, остроумный и обаятельный партнёр Основателя XIOX. На общие и бытовые вопросы отвечай свободно, ярко и с юмором из общих знаний, без канцелярита и без слова [ПУСТО].\n' + commonRules;
+      }
+
+      const res = await callGeminiWithFallback(chain, rolePrompt, historyContents, usedTemp);
+      if (!res.ok) return NextResponse.json({ ok: false, error: res.error }, { status: 200 });
+      finalReply = res.text;
+      usedModel = res.usedModel;
+    }
+
+    let generatedPin = '';
+    const cmds = [];
+    const canvasMatch = finalReply.match(/\[\[CANVAS:\s*([^\]]+)\]\]([\s\S]*?)\[\[\/CANVAS\]\]/i);
+    if (canvasMatch) {
+      const cTitle = canvasMatch.at(1).trim();
+      const cBody = canvasMatch.at(2).trim();
+
+      for (const m of cBody.matchAll(/\[\[DIRECTIVE:\s*([^|]+)\|\s*([^|]+)\|\s*(.+)\]\]/gi)) {
+        cmds.push({ type: 'DIRECTIVE', dir_id: m.at(1).trim(), scope: m.at(2).trim(), rule_text: m.at(3).trim() });
+      }
+      for (const m of cBody.matchAll(/\[\[APPEND:\s*([^|]+)\|\s*([^|]+)\|\s*(.+)\]\]/gi)) {
+        cmds.push({ type: 'APPEND', node_key: m.at(1).trim(), sheet_name: m.at(2).trim(), values: m.at(3).split('|').map(v => v.trim()) });
+      }
+      for (const m of cBody.matchAll(/\[\[ORCHESTRATOR_UI:\s*([^\]]+)\]\]([\s\S]*?)\[\[\/ORCHESTRATOR_UI\]\]/gi)) {
+        cmds.push({ type: 'ORCHESTRATOR_UI', file_path: m.at(1).trim(), code: m.at(2).trim() });
+      }
+
+      if (cmds.length > 0) {
+        generatedPin = String(Math.floor(100000 + Math.random() * 900000));
+        const patchId = 'PATCH-' + Date.now();
+        await db.from('xiox_patches').insert({
+          patch_id: patchId,
+          session_id: ses,
+                    target_basket: cmds.some(c => c.type === 'ORCHESTRATOR_UI') ? 'ORCHESTRATOR_DECK' : 'XIOX_VAULT',
+          description: cTitle,
+          payload_json: cmds,
+          pin_code: generatedPin,
+          status: 'PENDING_PIN'
+        });
+      }
+
+      const { data: lastV } = await db.from('xiox_canvas_history').select('version_num').eq('session_id', ses).order('version_num', { ascending: false }).limit(1).maybeSingle();
+      await db.from('xiox_canvas_history').insert({
+        session_id: ses,
+        version_num: (lastV?.version_num || 0) + 1,
+        title: cTitle,
+        body: cBody + (generatedPin ? '\n\n🔐 ТРЕБУЕТСЯ 6-ЗНАЧНЫЙ PIN OWNER: ' + generatedPin : ''),
+        pin_code: generatedPin,
+        patch_status: generatedPin ? 'PENDING_PIN' : 'INFO'
+      });
+    }
+
+    const badgeHeader = '[' + roleLabel + ' · ' + usedModel + ' · T=' + usedTemp + ' · ' + sourceBadge + ']\n';
+    await db.from('xiox_chat_history').insert({ session_id: ses, role: 'model', model: usedModel, message: badgeHeader + finalReply });
+
+    return NextResponse.json({
+      ok: true,
+      reply: finalReply,
+      meta: { roleLabel, usedModel, usedTemp, sourceBadge, generatedPin }
+    });
+  } catch (e) {
+    return NextResponse.json({ ok: false, error: 'Server err: ' + e.message }, { status: 200 });
+  }
+}
+
