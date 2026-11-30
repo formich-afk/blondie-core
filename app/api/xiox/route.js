@@ -63,7 +63,8 @@ export async function GET(req) {
     const db = getDb();
     const u = new URL(req.url);
     const mode = u.searchParams.get('mode') || '';
-    const sessionId = u.searchParams.get('sessionId') || 'SES-MAIN';
+        const sessionId = req.headers.get('x-xiox-session') || u.searchParams.get('sessionId') || 'SES-MAIN';
+
 
     if (mode === 'xray') {
       const { data: nodes } = await db.from('xiox_nodes').select('*').order('node_key');
