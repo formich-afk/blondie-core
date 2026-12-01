@@ -1,5 +1,6 @@
 'use client';
 import React, { useState, useEffect, useRef } from 'react';
+import MasterTopBar from '../components/MasterTopBar';
 import WinBox from '../components/WinBox';
 import ChatWindow from '../components/ChatWindow';
 import CanvasWindow from '../components/CanvasWindow';
@@ -13,7 +14,6 @@ export default function BlondieDesktopOS() {
   const [routerMode, setRouterMode] = useState('AUTO');
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [statusLog, setStatusLog] = useState('');
-  const [imgOk, setImgOk] = useState(true);
 
   const [sessions, setSessions] = useState([]);
   const [activeSession, setActiveSession] = useState('');
@@ -191,65 +191,63 @@ export default function BlondieDesktopOS() {
     );
   }
 
-  const avatarEmoji = { SLEEP: '😴', LISTENING: '🎙️', THINKING: '🧠', SPEAKING: '🗣️', ERROR: '🔥' }[avatarState] || '✨';
-
   return (
     <div style={{ height: '100vh', overflow: 'hidden', background: '#050811' }}>
-      {/* НЕПРИКАСАЕМЫЙ ВЕРХНИЙ МАСТЕР-ПУЛЬТ */}
-      <div style={{ height: 54, display: 'flex', alignItems: 'center', gap: 7, padding: '0 12px', background: '#0b1120', borderBottom: '1px solid #1e293b', position: 'fixed', top: 0, left: 0, right: 0, zIndex: 999 }}>
-        <div className={'av-' + avatarState} style={{ width: 36, height: 36, borderRadius: '50%', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#1e293b', fontSize: 17 }}>
-{imgOk ? <img src={'/avatar/' + avatarState.toLowerCase() + '.png'} alt="Blondie" onError={() => setImgOk(false)} style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : avatarEmoji}
+      <MasterTopBar
+        avatarState={avatarState} sourceBadge={sourceBadge} wins={wins}
+        onToggleWin={toggleWin} onOpenXray={openXray} onTile={tileOpenWindows}
+        routerMode={routerMode} onChangeRouter={setRouterMode}
+        isSpeaking={isSpeaking} onShutUp={shutUpNow}
+        onUploadExcel={uploadExcel} pinCount={pinnedMemory.length}
+      />
 
-<span style={{ fontSize: 11, padding: '3px 7px', borderRadius: 5, background: '#1e293b', color: '#38bdf8', fontWeight: 700 }}>{sourceBadge}
-{[['chat', '💬 Чат'], ['canvas', '📋 Canvas'], ['db', '🗄️ Базы'], ['pin', '📌 Память (' + pinnedMemory.length + ')']].map(([k, lbl]) => (
-<button key={k} onClick={() => toggleWin(k)} style={{ padding: '5px 9px', borderRadius: 6, border: 'none', background: wins[k].open && !wins[k].minimized ? '#2563eb' : '#1e293b', color: '#fff', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}>{lbl}
-))}
-<button onClick={openXray} style={{ padding: '5px 9px', borderRadius: 6, border: 'none', background: wins.xray.open && !wins.xray.minimized ? '#7c3aed' : '#1e293b', color: '#fff', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}>🔬 Рентген
-<button onClick={tileOpenWindows} title="Разложить открытые окна плиткой" style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid #334155', background: '#0f172a', color: '#94a3b8', fontSize: 11, cursor: 'pointer' }}>⊞ Плиткой
-<div style={{ marginLeft: 'auto', display: 'flex', gap: 5, alignItems: 'center' }}>
-{[['AUTO', '🩷 Блонди'], ['DEV', '💻 Инженер'], ['COUNCIL', '⚖️ Совет']].map(([m, lbl]) => (
-<button key={m} onClick={() => setRouterMode(m)} style={{ padding: '5px 8px', borderRadius: 6, border: routerMode === m ? '1px solid #38bdf8' : '1px solid #1e293b', background: routerMode === m ? '#1e3a8a' : '#0f172a', color: '#fff', fontSize: 11, cursor: 'pointer' }}>{lbl}
-))}
-<button onClick={shutUpNow} style={{ padding: '5px 8px', borderRadius: 6, border: 'none', background: isSpeaking ? '#dc2626' : '#334155', color: '#fff', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>🤫
-📥 .xlsx<input type="file" accept=".xlsx,.xls" onChange={uploadExcel} style={{ display: 'none' }} />
-{statusLog && (
-<div style={{ position: 'fixed', top: 54, left: 0, right: 0, zIndex: 998, background: '#172554', color: '#93c5fd', fontSize: 12, padding: '4px 14px', display: 'flex', justifyContent: 'space-between' }}>
-{statusLog}
-<button onClick={() => setStatusLog('')} style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer' }}>✕
+      {statusLog && (
+              <div style={{ position: 'fixed', top: 54, left: 0, right: 0, zIndex: 998, background: '#172554', color: '#93c5fd', fontSize: 12, padding: '4px 14px', display: 'flex', justifyContent: 'space-between' }}>
+          <span>{statusLog}</span>
+          <button onClick={() => setStatusLog('')} style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer' }}>✕</button>
+        </div>
+      )}
 
-)}
-<WinBox title="💬 Командный центр · Блонди" winState={wins.chat} onFocus={() => focusWin('chat')} onChange={p => updateWin('chat', p)} onMinimize={() => updateWin('chat', { minimized: true })}>
-<ChatWindow
-sessions={sessions} activeSession={activeSession}
-onSelectSession={sid => { setActiveSession(sid); loadState(pass, sid); }}
-onCreateBranch={async () => { const t = window.prompt('Имя ветки:'); if (t === null) return; const r = await fetch('/api/xiox', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass }, body: JSON.stringify({ action: 'SESSION_CREATE', title: t || 'Новая ветка' }) }); const j = await r.json(); if (j.ok) { setActiveSession(j.session_id); loadState(pass, j.session_id); } }}
-onRenameBranch={async () => { const t = window.prompt('Новое имя:'); if (!t) return; await fetch('/api/xiox', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass }, body: JSON.stringify({ action: 'SESSION_RENAME', sessionId: activeSession, title: t }) }); loadState(pass, activeSession); }}
-onDeleteBranch={async sid => { if (!window.confirm('Удалить ветку?')) return; await fetch('/api/xiox', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass }, body: JSON.stringify({ action: 'SESSION_DELETE', sessionId: sid }) }); loadState(pass, ''); }}
-messages={messages} onSendMessage={sendMessage}
-onPinNote={async (txt, rl) => { await fetch('/api/xiox', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass }, body: JSON.stringify({ action: 'PIN_MEMORY', sessionId: activeSession, roleLabel: rl, text: txt.replace(/^\(.*?\)\n/, '') }) }); setStatusLog('📌 Сохранено в Золотую память'); loadState(pass, activeSession, true); }}
-onRetryMsg={idx => { for (let i = idx; i >= 0; i--) if (messages[i]?.role === 'user') { sendMessage(messages[i].message, false); break; } }}
-pass={pass} setAvatarState={setAvatarState} setStatusLog={setStatusLog}
-/>
-<WinBox title={'📋 Canvas · ' + canvasTitle} winState={wins.canvas} onFocus={() => focusWin('canvas')} onChange={p => updateWin('canvas', p)} onMinimize={() => updateWin('canvas', { minimized: true })}>
-<CanvasWindow
-canvases={canvases} selectedIdx={selectedCanvasIdx}
-onSelectIdx={idx => { setSelectedCanvasIdx(idx); if (canvases.at(idx)) { setCanvasTitle(canvases.at(idx).title); setCanvasBody(canvases.at(idx).body); } }}
-title={canvasTitle} onChangeTitle={setCanvasTitle} body={canvasBody} onChangeBody={setCanvasBody} onApplyPin={applyPin}
-/>
-<WinBox title="🗄️ Универсальные Базы Данных (все узлы и станции)" winState={wins.db} onFocus={() => focusWin('db')} onChange={p => updateWin('db', p)} onMinimize={() => updateWin('db', { minimized: true })}>
+      <WinBox title="💬 Командный центр · Блонди" winState={wins.chat} onFocus={() => focusWin('chat')} onChange={p => updateWin('chat', p)} onMinimize={() => updateWin('chat', { minimized: true })}>
+        <ChatWindow
+          sessions={sessions} activeSession={activeSession}
+          onSelectSession={sid => { setActiveSession(sid); loadState(pass, sid); }}
+          onCreateBranch={async () => { const t = window.prompt('Имя ветки:'); if (t === null) return; const r = await fetch('/api/xiox', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass }, body: JSON.stringify({ action: 'SESSION_CREATE', title: t || 'Новая ветка' }) }); const j = await r.json(); if (j.ok) { setActiveSession(j.session_id); loadState(pass, j.session_id); } }}
+          onRenameBranch={async () => { const t = window.prompt('Новое имя:'); if (!t) return; await fetch('/api/xiox', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass }, body: JSON.stringify({ action: 'SESSION_RENAME', sessionId: activeSession, title: t }) }); loadState(pass, activeSession); }}
+          onDeleteBranch={async sid => { if (!window.confirm('Удалить ветку?')) return; await fetch('/api/xiox', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass }, body: JSON.stringify({ action: 'SESSION_DELETE', sessionId: sid }) }); loadState(pass, ''); }}
+          messages={messages} onSendMessage={sendMessage}
+          onPinNote={async (txt, rl) => { await fetch('/api/xiox', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass }, body: JSON.stringify({ action: 'PIN_MEMORY', sessionId: activeSession, roleLabel: rl, text: txt.replace(/^\[.*?\]\n/, '') }) }); setStatusLog('📌 Сохранено в Золотую память'); loadState(pass, activeSession, true); }}
+          onRetryMsg={idx => { for (let i = idx; i >= 0; i--) if (messages[i]?.role === 'user') { sendMessage(messages[i].message, false); break; } }}
+          pass={pass} setAvatarState={setAvatarState} setStatusLog={setStatusLog}
+        />
+      </WinBox>
 
-<WinBox title="🔬 Рентген и Аудит Системы (X-Ray)" winState={wins.xray} onFocus={() => focusWin('xray')} onChange={p => updateWin('xray', p)} onMinimize={() => updateWin('xray', { minimized: true })}>
+      <WinBox title={'📋 Canvas · ' + canvasTitle} winState={wins.canvas} onFocus={() => focusWin('canvas')} onChange={p => updateWin('canvas', p)} onMinimize={() => updateWin('canvas', { minimized: true })}>
+        <CanvasWindow
+          canvases={canvases} selectedIdx={selectedCanvasIdx}
+          onSelectIdx={idx => { setSelectedCanvasIdx(idx); if (canvases.at(idx)) { setCanvasTitle(canvases.at(idx).title); setCanvasBody(canvases.at(idx).body); } }}
+          title={canvasTitle} onChangeTitle={setCanvasTitle} body={canvasBody} onChangeBody={setCanvasBody} onApplyPin={applyPin}
+        />
+      </WinBox>
 
-<WinBox title="📌 Золотая Память Основателя" winState={wins.pin} onFocus={() => focusWin('pin')} onChange={p => updateWin('pin', p)} onMinimize={() => updateWin('pin', { minimized: true })}>
-<div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
-{pinnedMemory.length === 0 ? <div style={{ color: '#94a3b8' }}>Пока нет закреплённых пометок. : pinnedMemory.map(p => (
-<div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', background: '#1e293b', padding: '6px 10px', borderRadius: 6 }}>
-{p.note_text}
-<button onClick={async () => { await fetch('/api/xiox', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass }, body: JSON.stringify({ action: 'UNPIN_MEMORY', id: p.id }) }); loadState(pass, activeSession, true); }} style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer' }}>✕
+      <WinBox title="🗄️ Универсальные Базы Данных (все узлы и станции)" winState={wins.db} onFocus={() => focusWin('db')} onChange={p => updateWin('db', p)} onMinimize={() => updateWin('db', { minimized: true })}>
+        <DatabaseExplorer nodes={nodes} sheets={sheets} />
+      </WinBox>
 
-))}
+      <WinBox title="🔬 Рентген и Аудит Системы (X-Ray)" winState={wins.xray} onFocus={() => focusWin('xray')} onChange={p => updateWin('xray', p)} onMinimize={() => updateWin('xray', { minimized: true })}>
+        <XrayPanel xrayData={xrayData} onRefresh={openXray} />
+      </WinBox>
 
-
-
-);
+      <WinBox title="📌 Золотая Память Основателя" winState={wins.pin} onFocus={() => focusWin('pin')} onChange={p => updateWin('pin', p)} onMinimize={() => updateWin('pin', { minimized: true })}>
+        <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
+          {pinnedMemory.length === 0 ? <div style={{ color: '#94a3b8' }}>Пока нет закреплённых пометок.</div> : pinnedMemory.map(p => (
+            <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', background: '#1e293b', padding: '6px 10px', borderRadius: 6 }}>
+              <span>{p.note_text}</span>
+              <button onClick={async () => { await fetch('/api/xiox', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass }, body: JSON.stringify({ action: 'UNPIN_MEMORY', id: p.id }) }); loadState(pass, activeSession, true); }} style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer' }}>✕</button>
+            </div>
+          ))}
+        </div>
+      </WinBox>
+    </div>
+  );
 }
