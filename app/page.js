@@ -194,24 +194,66 @@ export default function BlondieMasterConsole() {
     window.speechSynthesis.speak(u);
   }
 
-  async function sendMessage(overrideText, fromVoice = false, forcedRouter = null) {
+    async function sendMessage(overrideText, fromVoice = false, forcedRouter = null) {
     const msg = String(overrideText !== undefined ? overrideText : inputText).trim();
     if (!msg) return;
     if (overrideText === undefined) setInputText('');
-    setMessages(prev => [...prev, { role: 'user', message: msg }]);
+
+    const activeMode = forcedRouter || routerMode;
+    const thinkLabels = {
+      COO_DB: '🟢 COO Офаким сверяет остатки и таблицы',
+      RND_ARCH: '🟣 Глава R&D проверяет канон и Кладбище идей',
+      BRAND: '🟠 Глава Бренда BRAND-01 анализирует рынок США',
+      COUNCIL: '⚖️ Совет Глав собирает позиции 3 подразделений',
+      BLONDIE_LIVE: '🩷 Блонди формулирует ответ',
+      AUTO: '🧠 Маршрутизатор XIOX подключает профильный узел'
+    };
+
+    let sec = 0;
+    const startLabel = thinkLabels[activeMode] || thinkLabels.AUTO;
+    setMessages(prev => [...prev, { role: 'user', message: msg }, { role: 'model', message: '⏳ ' + startLabel + ' (0.0с)...', isTemp: true }]);
     setAvatarState('THINKING');
+
+    const timer = setInterval(() => {
+      sec += 0.2;
+      setMessages(prev => prev.map((m, idx) => idx === prev.length - 1 && m.isTemp ? { ...m, message: '⏳ ' + startLabel + ' (' + sec.toFixed(1) + 'с)...' } : m));
+    }, 200);
+
     try {
       const res = await fetch('/api/xiox', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass },
-        body: JSON.stringify({ sessionId: activeSession, text: msg, routerMode: forcedRouter || routerMode })
+        body: JSON.stringify({ sessionId: activeSession, text: msg, routerMode: activeMode })
       });
       const j = await res.json();
-      if (!j.ok) { setAvatarState('ERROR'); setStatusLog(j.error || 'Ошибка'); return; }
+      clearInterval(timer);
+      if (!j.ok) {
+        setMessages(prev => prev.filter(m => !m.isTemp));
+        setAvatarState('ERROR');
+        setStatusLog(j.error || 'Ошибка');
+        return;
+      }
       if (j.meta?.sourceBadge) setSourceBadge(j.meta.sourceBadge);
+
+      const fullText = '[' + (j.meta?.roleLabel || 'XIOX') + ' · ' + (j.meta?.usedModel || '') + ' · T=' + (j.meta?.usedTemp ?? '') + ' · ' + (j.meta?.sourceBadge || '') + ']\n' + (j.reply || '');
+      let cursor = 0;
+      const step = Math.max(12, Math.ceil(fullText.length / 28));
+      await new Promise(resolve => {
+        const typer = setInterval(() => {
+          cursor += step;
+          setMessages(prev => prev.map((m, idx) => idx === prev.length - 1 && m.isTemp ? { ...m, message: fullText.slice(0, cursor) } : m));
+          if (cursor >= fullText.length) {
+            clearInterval(typer);
+            resolve();
+          }
+        }, 25);
+      });
+
       await loadState(pass, activeSession);
       if (fromVoice) speakByRole(j.reply, j.meta?.roleLabel);
     } catch (e) {
+      clearInterval(timer);
+      setMessages(prev => prev.filter(m => !m.isTemp));
       setAvatarState('ERROR');
       setStatusLog(e.message);
     }
