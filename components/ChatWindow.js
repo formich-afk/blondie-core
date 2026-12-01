@@ -169,12 +169,19 @@ export default function ChatWindow({
           <div ref={chatEndRef} />
         </div>
 
-               <div style={{ padding: 8, borderTop: '1px solid #1e293b', display: 'flex', gap: 6, alignItems: 'center', background: '#070b14' }}>
-          <button onClick={() => toggleMic(false)} title="Диктовать в строку ввода" style={{ padding: '8px 10px', borderRadius: 7, border: 'none', background: micActive ? '#ef4444' : '#1e293b', color: '#fff', fontSize: 13, cursor: 'pointer' }}>{micActive ? '⏹️' : '🎙️'}</button>
-          <button onClick={() => { const next = !liveHandsFree; setLiveHandsFree(next); if (next && !micActive) toggleMic(true); }} title="Непрерывный голосовой диалог (авто-пауза 1.5с)" style={{ padding: '8px 9px', borderRadius: 7, border: liveHandsFree ? '1px solid #10b981' : '1px solid #334155', background: liveHandsFree ? '#065f46' : '#0f172a', color: '#fff', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>🎧</button>
-          <input value={inputText} onChange={e => setInputText(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleSend(false)} placeholder="Команда Блонди (или «поменяй температуру на 0.1 и веди себя как...»)..." style={{ flex: 1, padding: '9px 11px', borderRadius: 8, border: '1px solid #334155', background: '#020617', color: '#fff', fontSize: 13 }} />
-          <button onClick={() => handleSend(false)} title="Отправить сообщение" style={{ padding: '9px 14px', borderRadius: 8, background: '#2563eb', color: '#fff', border: 'none', fontWeight: 700, cursor: 'pointer' }}>➤</button>
-          <button onClick={() => handleSend(true)} title="Отправить вместе с содержимым окна Canvas" style={{ padding: '9px 11px', borderRadius: 8, background: '#7c3aed', color: '#fff', border: 'none', fontWeight: 700, fontSize: 11, cursor: 'pointer', whiteSpace: 'nowrap' }}>➤ +Canvas</button>
+                       <div style={{ padding: 8, borderTop: '1px solid #1e293b', display: 'flex', gap: 6, alignItems: 'flex-end', background: '#070b14' }}>
+          <button onClick={() => toggleMic(false)} title="Диктовать в строку ввода" style={{ padding: '9px 10px', borderRadius: 7, border: 'none', background: micActive ? '#ef4444' : '#1e293b', color: '#fff', fontSize: 13, cursor: 'pointer' }}>{micActive ? '⏹️' : '🎙️'}</button>
+          <button onClick={() => { const next = !liveHandsFree; setLiveHandsFree(next); if (next && !micActive) toggleMic(true); }} title="Живой разговор (авто-пауза 1.5с + короткий голосовой ответ)" style={{ padding: '9px 9px', borderRadius: 7, border: liveHandsFree ? '1px solid #10b981' : '1px solid #334155', background: liveHandsFree ? '#065f46' : '#0f172a', color: '#fff', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>🎧</button>
+          <textarea
+            rows={2}
+            value={inputText}
+            onChange={e => setInputText(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(false); } }}
+            placeholder="Команда Блонди (🎙️ диктует сюда, Enter — отправить, Shift+Enter — новая строка)..."
+            style={{ flex: 1, padding: '8px 10px', borderRadius: 8, border: '1px solid #334155', background: '#020617', color: '#fff', fontSize: 13, resize: 'vertical', minHeight: 42, maxHeight: 140, lineHeight: 1.4 }}
+          />
+          <button onClick={() => handleSend(false)} title="Отправить сообщение" style={{ padding: '10px 14px', borderRadius: 8, background: '#2563eb', color: '#fff', border: 'none', fontWeight: 700, cursor: 'pointer' }}>➤</button>
+          <button onClick={() => handleSend(true)} title="Отправить вместе с Canvas" style={{ padding: '10px 10px', borderRadius: 8, background: '#7c3aed', color: '#fff', border: 'none', fontWeight: 700, fontSize: 11, cursor: 'pointer', whiteSpace: 'nowrap' }}>➤ +Canvas</button>
         </div>
       </div>
     </div>
