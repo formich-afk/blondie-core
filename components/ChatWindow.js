@@ -146,7 +146,7 @@ export default function ChatWindow({
             const files = m.role === 'model' ? extractDownloadables(m.message) : [];
             return (
               <div key={i} style={{ alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '88%', background: m.role === 'user' ? '#1e3a8a' : '#0f172a', border: '1px solid #1e293b', padding: '9px 12px', borderRadius: 11, fontSize: 13, whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>
-                <div>{m.message}</div>
+                <div>{String(m.message || '').replace(/^\[[^\n]*T=\d+\.\d+[^\n]*\]\s*/i, '')}</div>
                 {files.length > 0 && (
                   <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
                     {files.map((f, fi) => (
