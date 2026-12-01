@@ -107,22 +107,30 @@ export default function BlondieDesktopOS() {
       setAvatarState('SLEEP');
     } catch (e) { setAvatarState('ERROR'); setStatusLog(e.message); }
   }
+  const muteVoiceRef = useRef(false);
 
   function shutUpNow() {
-    if (typeof window !== 'undefined' && window.speechSynthesis) window.speechSynthesis.cancel();
+    muteVoiceRef.current = true;
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      window.speechSynthesis.pause();
+      window.speechSynthesis.cancel();
+    }
     setIsSpeaking(false);
     setAvatarState('SLEEP');
   }
 
   function speakText(raw) {
+    muteVoiceRef.current = false;
     if (typeof window === 'undefined' || !window.speechSynthesis) return;
     window.speechSynthesis.cancel();
-    const clean = String(raw || '').replace(/\[\[[\s\S]*?\]\]/g, '').replace(/[#*`_]/g, '').slice(0, 750);
-    if (!clean.trim()) return;
-    const u = new SpeechSynthesisUtterance(clean);
-    u.lang = 'ru-RU'; u.pitch = 1.12; u.rate = 1.08;
-    u.onstart = () => { setIsSpeaking(true); setAvatarState('SPEAKING'); };
+    const noTags = String(raw || '').replace(/\[\[[\s\S]*?\]\]/g, '').replace(/[#*`_[\]]/g, '').trim();
+    const shortSummary = noTags.split(/(?<=[.!?])\s+/).slice(0, 2).join(' ').slice(0, 220);
+    if (!shortSummary) return;
+    const u = new SpeechSynthesisUtterance(shortSummary);
+    u.lang = 'ru-RU'; u.pitch = 1.12; u.rate = 1.1;
+    u.onstart = () => { if (!muteVoiceRef.current) { setIsSpeaking(true); setAvatarState('SPEAKING'); } };
     u.onend = () => { setIsSpeaking(false); setAvatarState('SLEEP'); };
+    u.onerror = () => { setIsSpeaking(false); setAvatarState('SLEEP'); };
     window.speechSynthesis.speak(u);
   }
 
