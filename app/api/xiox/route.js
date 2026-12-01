@@ -29,7 +29,8 @@ export async function GET(req) {
     if (mode === 'xray') {
       const { data: dirs } = await db.from('xiox_directives').select('*');
       const { data: patches } = await db.from('xiox_patches').select('patch_id, description, status, created_at').order('created_at', { ascending: false }).limit(20);
-      const totalChars = (sheets || []).reduce((acc, s) => acc + JSON.stringify(s.rows_json || []).length, 0);
+           const totalChars = (sheets || []).reduce((acc, s) => acc + (s.rows_json || []).map(r => (r || []).map(c => String(c ?? '').trim()).filter(Boolean).join('|')).join('\n').length, 0);
+
       const anomalies = [];
       for (const s of (sheets || [])) {
         const rows = s.rows_json || [];
