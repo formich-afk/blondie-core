@@ -44,7 +44,7 @@ export async function GET(req) {
       return pack({
         ok: true,
         xray_time: new Date().toISOString(),
-        telemetry: { models: ['gemini-3-flash-preview', 'gemini-3.8-flash', 'gemini-3.1-flash-lite-preview'], context_chars: totalChars, context_pct: Math.min(100, Math.round((totalChars / 115000) * 100)), nodes: (nodes || []).length, sheets: (sheets || []).length },
+        telemetry: { models: ['gemini-3-flash-preview', 'gemini-3.8-flash', 'gemini-3.1-flash-lite-preview'], context_chars: totalChars, context_pct: Math.min(100, Math.round((totalChars / 150000) * 100)), nodes: (nodes || []).length, sheets: (sheets || []).length },
         anomalies,
         recent_patches: patches || [],
         directives: dirs || []
