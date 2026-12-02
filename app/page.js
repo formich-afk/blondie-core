@@ -167,6 +167,20 @@ export default function BlondieDesktopOS() {
     setStatusLog(j.ok ? j.report : '❌ ' + j.error);
     if (j.ok) await loadState(pass, activeSession);
   }
+  async function applyGuardianPatch(patchObj) {
+    setStatusLog('⏳ Хранитель записывает файлы в GitHub...');
+    try {
+      const res = await fetch('/api/guardian', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass },
+        body: JSON.stringify(patchObj)
+      });
+      const j = await res.json();
+      setStatusLog(j.ok ? '✅ GitHub обновлён (' + (j.updated || []).join(', ') + '). Vercel собирает билд...' : '❌ ' + j.error);
+    } catch (e) {
+      setStatusLog('❌ Ошибка сети: ' + e.message);
+    }
+  }
 
   async function uploadExcel(ev) {
     const file = ev.target.files ? ev.target.files.item(0) : null;
