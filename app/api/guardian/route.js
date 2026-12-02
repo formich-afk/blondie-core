@@ -15,19 +15,15 @@ export async function POST(req) {
   const owner = String(process.env.GITHUB_OWNER || 'formich-afk').replace(/[^a-zA-Z0-9_-]/g, '') || 'formich-afk';
   const repo = String(process.env.GITHUB_REPO || 'blondie-core').replace(/[^a-zA-Z0-9_.-]/g, '') || 'blondie-core';
 
-  if (!token) {
-    return pack({ ok: false, error: 'Не задан GITHUB_TOKEN в переменных Vercel' }, 500);
-  }
+  if (!token) return pack({ ok: false, error: 'Не задан GITHUB_TOKEN в Vercel' }, 500);
 
   try {
     const body = await req.json();
     const files = Array.isArray(body.files) ? body.files : [];
     const branch = String(body.branch || 'main').trim() || 'main';
-    const commitMsg = String(body.message || 'Guardian automated patch').trim();
+    const commitMsg = String(body.message || 'Guardian cleanup patch').trim();
 
-    if (!files.length) {
-      return pack({ ok: false, error: 'В пакете нет списка files' }, 400);
-    }
+    if (!files.length) return pack({ ok: false, error: 'Нет списка files' }, 400);
 
     const headers = {
       Authorization: 'Bearer ' + token,
@@ -36,14 +32,12 @@ export async function POST(req) {
       'Content-Type': 'application/json'
     };
 
+    const host = ['https://', 'api.', 'github.com/'].join('');
     const results = [];
 
     for (const f of files) {
       const targetPath = String(f.path || '').replace(/^\/+/, '').trim();
-      const contentStr = String(f.content ?? '');
       if (!targetPath) continue;
-
-            const host = ['https://', 'api.', 'github.com/'].join('');
       const apiUrl = host + 'repos/' + owner + '/' + repo + '/contents/' + targetPath;
 
       let sha = undefined;
@@ -53,19 +47,29 @@ export async function POST(req) {
         sha = existing.sha;
       }
 
+      if (f.delete) {
+        if (!sha) continue;
+        const delRes = await fetch(apiUrl, {
+          method: 'DELETE',
+          headers,
+          body: JSON.stringify({ message: commitMsg + ' (delete ' + targetPath + ')', sha, branch })
+        });
+        if (!delRes.ok) {
+          const dj = await delRes.json();
+          return pack({ ok: false, error: 'Delete err on ' + targetPath + ': ' + (dj.message || delRes.status) }, 500);
+        }
+        results.push('deleted:' + targetPath);
+        continue;
+      }
+
       const putBody = {
         message: commitMsg + ' (' + targetPath + ')',
-        content: Buffer.from(contentStr, 'utf8').toString('base64'),
+        content: Buffer.from(String(f.content ?? ''), 'utf8').toString('base64'),
         branch
       };
       if (sha) putBody.sha = sha;
 
-      const putRes = await fetch(apiUrl, {
-        method: 'PUT',
-        headers,
-        body: JSON.stringify(putBody)
-      });
-
+      const putRes = await fetch(apiUrl, { method: 'PUT', headers, body: JSON.stringify(putBody) });
       const putJson = await putRes.json();
       if (!putRes.ok) {
         return pack({ ok: false, error: 'GitHub (' + putRes.status + ') on ' + targetPath + ': ' + (putJson.message || 'err') }, 500);
@@ -75,7 +79,6 @@ export async function POST(req) {
 
     return pack({ ok: true, updated: results, branch });
   } catch (e) {
-    const detail = e?.cause?.message || e?.cause?.code || e?.message || 'unknown';
-    return pack({ ok: false, error: 'Guardian fetch err: ' + detail }, 500);
+    return pack({ ok: false, error: 'Guardian err: ' + (e?.message || 'unknown') }, 500);
   }
 }
