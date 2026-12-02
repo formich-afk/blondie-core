@@ -157,9 +157,9 @@ export default function ChatWindow({
                 {m.role === 'model' && !m.isTemp && (
                   <div style={{ display: 'flex', gap: 5, marginTop: 7, paddingTop: 5, borderTop: '1px solid #1e293b', flexWrap: 'wrap' }}>
                     <button onClick={() => navigator.clipboard?.writeText(m.message)} style={{ fontSize: 10, padding: '3px 7px', borderRadius: 5, background: '#1e293b', color: '#e2e8f0', border: 'none', cursor: 'pointer' }}>📋 Копия</button>
-                    <button onClick={() => onPinNote(m.message, m.model || 'XIOX')} style={{ fontSize: 10, padding: '3px 7px', borderRadius: 5, background: '#1e293b', color: '#fde047', border: 'none', cursor: 'pointer' }}>📌 В пометки</button>
-                    <button onClick={() => onSendMessage('Проведите консилиум Совета Директоров по этому выводу:\n' + m.message, false, false, 'COUNCIL')} style={{ fontSize: 10, padding: '3px 7px', borderRadius: 5, background: '#1e293b', color: '#c084fc', border: 'none', cursor: 'pointer' }}>⚖️ В Совет</button>
-                    <button onClick={() => downloadBlob('xiox_msg_' + (i + 1) + '.md', m.message)} style={{ fontSize: 10, padding: '3px 7px', borderRadius: 5, background: '#1e293b', color: '#38bdf8', border: 'none', cursor: 'pointer' }}>📄 .md</button>
+                    <button onClick={() => onPinNote(m.message, m.model || 'CHUCHA')} style={{ fontSize: 10, padding: '3px 7px', borderRadius: 5, background: '#1e293b', color: '#fde047', border: 'none', cursor: 'pointer' }}>📌 В пометки</button>
+                    <button onClick={() => onSendMessage('Проведите консилиум Совета по этому выводу:\n' + m.message, false, false, 'COUNCIL')} style={{ fontSize: 10, padding: '3px 7px', borderRadius: 5, background: '#1e293b', color: '#c084fc', border: 'none', cursor: 'pointer' }}>⚖️ В Совет</button>
+                    <button onClick={() => downloadBlob('chucha_msg_' + (i + 1) + '.md', m.message)} style={{ fontSize: 10, padding: '3px 7px', borderRadius: 5, background: '#1e293b', color: '#38bdf8', border: 'none', cursor: 'pointer' }}>📄 .md</button>
                     <button onClick={() => onRetryMsg(i)} style={{ fontSize: 10, padding: '3px 7px', borderRadius: 5, background: '#1e293b', color: '#34d399', border: 'none', cursor: 'pointer' }}>🔄 Повтор</button>
                   </div>
                 )}
@@ -169,7 +169,7 @@ export default function ChatWindow({
           <div ref={chatEndRef} />
         </div>
 
-                       <div style={{ padding: 8, borderTop: '1px solid #1e293b', display: 'flex', gap: 6, alignItems: 'flex-end', background: '#070b14' }}>
+        <div style={{ padding: 8, borderTop: '1px solid #1e293b', display: 'flex', gap: 6, alignItems: 'flex-end', background: '#070b14' }}>
           <button onClick={() => toggleMic(false)} title="Диктовать в строку ввода" style={{ padding: '9px 10px', borderRadius: 7, border: 'none', background: micActive ? '#ef4444' : '#1e293b', color: '#fff', fontSize: 13, cursor: 'pointer' }}>{micActive ? '⏹️' : '🎙️'}</button>
           <button onClick={() => { const next = !liveHandsFree; setLiveHandsFree(next); if (next && !micActive) toggleMic(true); }} title="Живой разговор (авто-пауза 1.5с + короткий голосовой ответ)" style={{ padding: '9px 9px', borderRadius: 7, border: liveHandsFree ? '1px solid #10b981' : '1px solid #334155', background: liveHandsFree ? '#065f46' : '#0f172a', color: '#fff', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>🎧</button>
           <textarea
@@ -177,7 +177,7 @@ export default function ChatWindow({
             value={inputText}
             onChange={e => setInputText(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(false); } }}
-            placeholder="Команда Блонди (🎙️ диктует сюда, Enter — отправить, Shift+Enter — новая строка)..."
+            placeholder="Команда Чуче (🎙️ диктует сюда, Enter — отправить, Shift+Enter — новая строка)..."
             style={{ flex: 1, padding: '8px 10px', borderRadius: 8, border: '1px solid #334155', background: '#020617', color: '#fff', fontSize: 13, resize: 'vertical', minHeight: 42, maxHeight: 140, lineHeight: 1.4 }}
           />
           <button onClick={() => handleSend(false)} title="Отправить сообщение" style={{ padding: '10px 14px', borderRadius: 8, background: '#2563eb', color: '#fff', border: 'none', fontWeight: 700, cursor: 'pointer' }}>➤</button>
@@ -187,4 +187,3 @@ export default function ChatWindow({
     </div>
   );
 }
-
