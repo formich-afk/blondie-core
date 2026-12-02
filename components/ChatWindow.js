@@ -1,201 +1,316 @@
 'use client';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 
 export default function ChatWindow({
   sessions, activeSession, onSelectSession, onCreateBranch, onRenameBranch, onDeleteBranch,
-  messages, onSendMessage, onSpeakText, isSpeaking, onPinNote, onRetryMsg, pass, setAvatarState, setStatusLog
+  messages, onSendMessage, onSpeakText, isSpeaking, onPinNote, onRetryMsg, pass, setAvatarState, setStatusLog, onMicLevel
 }) {
-  const [branchSearch, setBranchSearch] = useState('');
-  const [inputText, setInputText] = useState('');
-  const [micActive, setMicActive] = useState(false);
-  const [liveHandsFree, setLiveHandsFree] = useState(false);
-  const chatEndRef = useRef(null);
+  const [input, setInput] = useState('');
+  const [attachCanvas, setAttachCanvas] = useState(false);
+  const [isRecSingle, setIsRecSingle] = useState(false);
+  const [liveMode, setLiveMode] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const [silenceLeft, setSilenceLeft] = useState(null);
+
+  const endRef = useRef(null);
   const recRef = useRef(null);
+  const streamRef = useRef(null);
+  const audioCtxRef = useRef(null);
+  const rafRef = useRef(null);
   const chunksRef = useRef([]);
   const liveRef = useRef(false);
+  const speakingRef = useRef(false);
+  const silenceStartRef = useRef(null);
+  const hasSpokenRef = useRef(false);
 
-  useEffect(() => { liveRef.current = liveHandsFree; }, [liveHandsFree]);
-  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
+  useEffect(() => {
+    speakingRef.current = isSpeaking;
+  }, [isSpeaking]);
 
-  function downloadBlob(filename, content) {
-    const blob = new Blob([String(content || '')], { type: 'text/plain;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = filename;
-    a.click();
-  }
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
 
-  function extractDownloadables(text) {
-    const items = [];
-    for (const m of String(text || '').matchAll(/\[\[FILE:\s*([^\]]+)\]\]([\s\S]*?)\[\[\/FILE\]\]/gi)) {
-      items.push({ name: m.at(1).trim(), code: m.at(2).trim() });
+  useEffect(() => {
+    return () => {
+      liveRef.current = false;
+      stopCapture();
+    };
+  }, []);
+
+  function stopCapture() {
+    if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
+    if (recRef.current && recRef.current.state !== 'inactive') {
+      try { recRef.current.stop(); } catch (_) {}
     }
-    return items;
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(t => t.stop());
+      streamRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      try { audioCtxRef.current.close(); } catch (_) {}
+      audioCtxRef.current = null;
+    }
+    setMicLevel(0);
+    setSilenceLeft(null);
+    if (onMicLevel) onMicLevel(0);
   }
 
-  async function toggleMic(autoLoop = false) {
-    if (micActive) {
-      try { recRef.current?.stop(); } catch (_) {}
-      setMicActive(false);
+  async function transcribeBlob(blob) {
+    const reader = new FileReader();
+    return new Promise((resolve) => {
+      reader.onloadend = async () => {
+        const b64 = String(reader.result || '').split(',')[1] || '';
+        if (!b64) return resolve('');
+        try {
+          const res = await fetch('/api/xiox', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass },
+            body: JSON.stringify({ action: 'TRANSCRIBE_AUDIO', audioBase64: b64, mimeType: blob.type || 'audio/webm' })
+          });
+          const j = await res.json();
+          resolve(j.ok ? (j.transcript || '').trim() : '');
+        } catch (_) {
+          resolve('');
+        }
+      };
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function toggleSingleMic() {
+    if (liveMode) stopLive();
+    if (isRecSingle) {
+      setIsRecSingle(false);
+      if (recRef.current && recRef.current.state !== 'inactive') recRef.current.stop();
       return;
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/mp4';
-      const mr = new MediaRecorder(stream, { mimeType });
+      streamRef.current = stream;
       chunksRef.current = [];
-      mr.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data); };
-
-      let silenceTimer = null;
-      let ctx = null;
-      if (autoLoop || liveRef.current) {
-        ctx = new (window.AudioContext || window.webkitAudioContext)();
-        const analyser = ctx.createAnalyser();
-        ctx.createMediaStreamSource(stream).connect(analyser);
-        const buf = new Uint8Array(analyser.frequencyBinCount);
-        let spoke = false;
-        const checkSilence = () => {
-          if (mr.state !== 'recording') return;
-          analyser.getByteFrequencyData(buf);
-          const avg = buf.reduce((a, b) => a + b, 0) / buf.length;
-          if (avg > 14) { spoke = true; clearTimeout(silenceTimer); silenceTimer = null; }
-          else if (spoke && !silenceTimer) {
-            silenceTimer = setTimeout(() => { try { mr.stop(); } catch (_) {} }, 1500);
-          }
-          requestAnimationFrame(checkSilence);
-        };
-        checkSilence();
-      }
-
+      const mr = new MediaRecorder(stream);
+      recRef.current = mr;
+      mr.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunksRef.current.push(e.data); };
       mr.onstop = async () => {
         stream.getTracks().forEach(t => t.stop());
-        if (ctx) { try { ctx.close(); } catch (_) {} }
-        setMicActive(false);
-        const blob = new Blob(chunksRef.current, { type: mimeType });
-        if (blob.size < 1200) {
-          if (liveRef.current) setTimeout(() => toggleMic(true), 400);
-          return;
-        }
         setAvatarState('THINKING');
-        setStatusLog('🎙️ Расшифровка речи...');
-        try {
-          const reader = new FileReader();
-          reader.onloadend = async () => {
-            const b64 = String(reader.result || '').split(',')[1] || '';
-            const res = await fetch('/api/xiox', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass },
-              body: JSON.stringify({ action: 'TRANSCRIBE_AUDIO', audioBase64: b64, mimeType })
-            });
-            const j = await res.json();
-            setAvatarState('SLEEP');
-            if (!j.ok || !j.transcript) {
-              setStatusLog('⚠️ ' + (j.error || 'Речь не распознана'));
-              if (liveRef.current) setTimeout(() => toggleMic(true), 500);
-              return;
-            }
-            setStatusLog('');
-            if (liveRef.current) {
-              await onSendMessage(j.transcript, true, false, null, () => {
-                if (liveRef.current) setTimeout(() => toggleMic(true), 400);
-              });
-            } else {
-              setInputText(prev => (prev ? prev + ' ' + j.transcript : j.transcript));
-            }
-          };
-          reader.readAsDataURL(blob);
-        } catch (err) {
-          setAvatarState('ERROR');
-          setStatusLog(err.message);
-        }
+        setStatusLog('🎙️ Расшифровываю диктовку...');
+        const blob = new Blob(chunksRef.current, { type: mr.mimeType || 'audio/webm' });
+        const txt = await transcribeBlob(blob);
+        setAvatarState('SLEEP');
+        setStatusLog('');
+        if (txt) setInput(prev => (prev ? prev + ' ' + txt : txt));
       };
-
-      recRef.current = mr;
       mr.start();
-      setMicActive(true);
+      setIsRecSingle(true);
       setAvatarState('LISTENING');
     } catch (e) {
-      setAvatarState('ERROR');
-      setStatusLog('Нет доступа к микрофону: ' + e.message);
+      setStatusLog('❌ Нет доступа к микрофону: ' + e.message);
     }
   }
 
-  function handleSend(includeCanvas = false) {
-    const t = inputText.trim();
-    if (!t) return;
-    setInputText('');
-    onSendMessage(t, false, includeCanvas);
+  async function startLiveCycle() {
+    if (!liveRef.current) return;
+    if (speakingRef.current) {
+      setTimeout(startLiveCycle, 300);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!liveRef.current) { stream.getTracks().forEach(t => t.stop()); return; }
+      streamRef.current = stream;
+      chunksRef.current = [];
+      silenceStartRef.current = null;
+      hasSpokenRef.current = false;
+
+      const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      audioCtxRef.current = audioCtx;
+      const src = audioCtx.createMediaStreamSource(stream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+      const dataArr = new Uint8Array(analyser.frequencyBinCount);
+
+      const mr = new MediaRecorder(stream);
+      recRef.current = mr;
+      mr.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunksRef.current.push(e.data); };
+
+      mr.onstop = async () => {
+        stopCapture();
+        if (!liveRef.current) { setAvatarState('SLEEP'); return; }
+        if (!hasSpokenRef.current) {
+          setTimeout(startLiveCycle, 250);
+          return;
+        }
+        setAvatarState('THINKING');
+        const blob = new Blob(chunksRef.current, { type: mr.mimeType || 'audio/webm' });
+        const txt = await transcribeBlob(blob);
+        if (!txt) {
+          setAvatarState('SLEEP');
+          if (liveRef.current) setTimeout(startLiveCycle, 300);
+          return;
+        }
+        onSendMessage(txt, true, attachCanvas, null, () => {
+          if (liveRef.current) setTimeout(startLiveCycle, 400);
+        });
+      };
+
+      mr.start(250);
+      setAvatarState('LISTENING');
+
+      const monitor = () => {
+        if (!liveRef.current || mr.state === 'inactive') return;
+        analyser.getByteFrequencyData(dataArr);
+        let sum = 0;
+        for (let i = 0; i < dataArr.length; i++) sum += dataArr[i];
+        const avg = sum / dataArr.length;
+        const pct = Math.min(100, Math.round((avg / 65) * 100));
+        setMicLevel(pct);
+        if (onMicLevel) onMicLevel(pct);
+
+        if (pct > 14) {
+          hasSpokenRef.current = true;
+          silenceStartRef.current = null;
+          setSilenceLeft(null);
+        } else if (hasSpokenRef.current) {
+          if (!silenceStartRef.current) silenceStartRef.current = Date.now();
+          const elapsed = (Date.now() - silenceStartRef.current) / 1000;
+          const rem = Math.max(0, 5.0 - elapsed);
+          setSilenceLeft(rem.toFixed(1));
+          if (rem <= 0) {
+            mr.stop();
+            return;
+          }
+        }
+        rafRef.current = requestAnimationFrame(monitor);
+      };
+      rafRef.current = requestAnimationFrame(monitor);
+    } catch (e) {
+      liveRef.current = false;
+      setLiveMode(false);
+      setStatusLog('❌ Ошибка живого эфира: ' + e.message);
+    }
   }
 
-  const filtered = (sessions || []).filter(s => String(s.title || '').toLowerCase().includes(branchSearch.toLowerCase()));
+  function stopLive() {
+    liveRef.current = false;
+    setLiveMode(false);
+    stopCapture();
+    setAvatarState('SLEEP');
+  }
+
+  function toggleLive() {
+    if (liveMode) {
+      stopLive();
+    } else {
+      if (isRecSingle) { setIsRecSingle(false); stopCapture(); }
+      liveRef.current = true;
+      setLiveMode(true);
+      startLiveCycle();
+    }
+  }
+
+  function submitText() {
+    const t = input.trim();
+    if (!t) return;
+    setInput('');
+    onSendMessage(t, false, attachCanvas);
+  }
 
   return (
-    <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
-      <div style={{ width: 195, background: '#070b14', borderRight: '1px solid #1e293b', display: 'flex', flexDirection: 'column', padding: 8, gap: 5, overflowY: 'auto' }}>
-        <button onClick={onCreateBranch} style={{ padding: '6px 8px', borderRadius: 6, background: '#1d4ed8', color: '#fff', border: 'none', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>+ Новая ветка</button>
-        <button onClick={onRenameBranch} style={{ padding: '4px 8px', borderRadius: 6, background: '#1e293b', color: '#cbd5e1', border: 'none', fontSize: 10, cursor: 'pointer' }}>✏️ Переименовать</button>
-        <input value={branchSearch} onChange={e => setBranchSearch(e.target.value)} placeholder="🔍 Поиск веток..." style={{ padding: '5px 7px', borderRadius: 6, border: '1px solid #334155', background: '#020617', color: '#fff', fontSize: 11 }} />
-        {filtered.map(s => (
-          <div key={s.session_id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 7px', borderRadius: 6, background: s.session_id === activeSession ? '#1e293b' : 'transparent', border: s.session_id === activeSession ? '1px solid #3b82f6' : '1px solid transparent', fontSize: 11 }}>
-            <div onClick={() => onSelectSession(s.session_id)} style={{ flex: 1, cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              <div style={{ fontWeight: s.session_id === activeSession ? 700 : 400 }}>{s.title}</div>
-              <div style={{ fontSize: 9, color: '#64748b' }}>Сообщений: {s.msg_count || 0}</div>
-            </div>
-            <button onClick={() => onDeleteBranch(s.session_id)} title="Удалить" style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', fontSize: 11 }}>🗑️</button>
-          </div>
-        ))}
+    <div style={{ display: 'flex', flex: 1, height: '100%', overflow: 'hidden', background: '#090d16' }}>
+      {/* Левая колонка веток */}
+      <div style={{ width: 175, borderRight: '1px solid #1e293b', background: '#070b14', display: 'flex', flexDirection: 'column', padding: 8, gap: 6 }}>
+        <button onClick={onCreateBranch} style={{ padding: '7px 8px', borderRadius: 6, background: '#1d4ed8', color: '#fff', border: 'none', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>
+          + Новая ветка
+        </button>
+        <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
+          {sessions.map(s => {
+            const active = s.session_id === activeSession;
+            return (
+              <div key={s.session_id} onClick={() => onSelectSession(s.session_id)} style={{ padding: '6px 8px', borderRadius: 6, background: active ? '#1e293b' : 'transparent', border: active ? '1px solid #3b82f6' : '1px solid transparent', color: active ? '#f8fafc' : '#94a3b8', fontSize: 11, cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>{s.title}</span>
+                {active && (
+                  <span style={{ display: 'flex', gap: 4, marginLeft: 4 }}>
+                    <span onClick={(e) => { e.stopPropagation(); onRenameBranch(); }} title="Переименовать">✏️</span>
+                    {sessions.length > 1 && <span onClick={(e) => { e.stopPropagation(); onDeleteBranch(s.session_id); }} title="Удалить">🗑️</span>}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
 
+      {/* Правая область диалога */}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 9 }}>
-          {messages.map((m, i) => {
-            const files = m.role === 'model' ? extractDownloadables(m.message) : [];
-            const cleanText = String(m.message || '').replace(/^\[[^\n]*T=\d+\.\d+[^\n]*\]\s*/i, '');
+        <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {messages.length === 0 && (
+            <div style={{ color: '#64748b', fontSize: 12, textAlign: 'center', marginTop: 40 }}>
+              Чуча на связи. Напиши сообщение или нажми 🎧 для живого голосового эфира.
+            </div>
+          )}
+          {messages.map((m, idx) => {
+            const isUser = m.role === 'user';
             return (
-              <div key={i} style={{ alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '88%', background: m.role === 'user' ? '#1e3a8a' : '#0f172a', border: '1px solid #1e293b', padding: '9px 12px', borderRadius: 11, fontSize: 13, whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>
-                <div>{cleanText}</div>
-                {files.length > 0 && (
-                  <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
-                    {files.map((f, fi) => (
-                      <button key={fi} onClick={() => downloadBlob(f.name, f.code)} style={{ padding: '5px 10px', borderRadius: 6, background: '#059669', color: '#fff', border: 'none', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>📥 Скачать {f.name}</button>
-                    ))}
+              <div key={idx} style={{ alignSelf: isUser ? 'flex-end' : 'flex-start', maxWidth: '86%', background: isUser ? '#1e3a8a' : '#111827', border: isUser ? '1px solid #2563eb' : '1px solid #1f2937', borderRadius: 10, padding: '8px 12px', color: '#f1f5f9', fontSize: 13, lineHeight: 1.45 }}>
+                {!isUser && m.meta && (
+                  <div style={{ fontSize: 10, color: '#60a5fa', marginBottom: 4, fontFamily: 'monospace', display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid #1e293b', paddingBottom: 3 }}>
+                    <span>{m.meta.roleLabel} · {m.meta.usedModel}</span>
+                    <span>⏱ {m.meta.elapsedSec}с</span>
                   </div>
                 )}
-                {m.role === 'model' && !m.isTemp && (
-                  <div style={{ display: 'flex', gap: 5, marginTop: 7, paddingTop: 5, borderTop: '1px solid #1e293b', flexWrap: 'wrap' }}>
-                    <button onClick={() => onSpeakText && onSpeakText(cleanText)} style={{ fontSize: 10, padding: '3px 7px', borderRadius: 5, background: '#1e3a8a', color: '#93c5fd', border: 'none', cursor: 'pointer', fontWeight: 700 }}>🔊 Озвучить</button>
-                    <button onClick={() => navigator.clipboard?.writeText(cleanText)} style={{ fontSize: 10, padding: '3px 7px', borderRadius: 5, background: '#1e293b', color: '#e2e8f0', border: 'none', cursor: 'pointer' }}>📋 Копия</button>
-                    <button onClick={() => onPinNote(cleanText, m.model || 'CHUCHA')} style={{ fontSize: 10, padding: '3px 7px', borderRadius: 5, background: '#1e293b', color: '#fde047', border: 'none', cursor: 'pointer' }}>📌 В пометки</button>
-                    <button onClick={() => onSendMessage('Проведите консилиум Совета по этому выводу:\n' + cleanText, false, false, 'COUNCIL')} style={{ fontSize: 10, padding: '3px 7px', borderRadius: 5, background: '#1e293b', color: '#c084fc', border: 'none', cursor: 'pointer' }}>⚖️ В Совет</button>
-                    <button onClick={() => onRetryMsg(i)} style={{ fontSize: 10, padding: '3px 7px', borderRadius: 5, background: '#1e293b', color: '#34d399', border: 'none', cursor: 'pointer' }}>🔄 Повтор</button>
+                <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.message}</div>
+                {!isUser && !m.isTemp && (
+                  <div style={{ display: 'flex', gap: 8, marginTop: 6, opacity: 0.75, fontSize: 11 }}>
+                    <button onClick={() => onSpeakText(m.message, null, m.meta?.speakerGender || 'female')} style={{ background: 'none', border: 'none', color: '#93c5fd', cursor: 'pointer', padding: 0 }}>🔊 Озвучить</button>
+                    <button onClick={() => onPinNote(m.message, m.meta?.roleLabel || 'Чуча')} style={{ background: 'none', border: 'none', color: '#fbbf24', cursor: 'pointer', padding: 0 }}>📌 В память</button>
+                    <button onClick={() => onRetryMsg(idx)} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 0 }}>🔄 Повтор</button>
                   </div>
                 )}
               </div>
             );
           })}
-          <div ref={chatEndRef} />
+          <div ref={endRef} />
         </div>
 
-        {liveHandsFree && (
-          <div style={{ padding: '5px 12px', background: isSpeaking ? '#4c1d95' : '#064e3b', color: '#fff', fontSize: 11, fontWeight: 700, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>{isSpeaking ? '🗣️ Чуча говорит (микрофон на паузе от эха)...' : micActive ? '🎙️ Живой эфир: говорите, авто-отправка через 1.5с паузы...' : '⏳ Обработка...'}</span>
-            <button onClick={() => { setLiveHandsFree(false); if (micActive) toggleMic(false); }} style={{ background: '#dc2626', border: 'none', color: '#fff', borderRadius: 5, padding: '2px 8px', fontSize: 10, cursor: 'pointer' }}>Выкл эфир</button>
+        {/* Индикатор Живого Эфира (VU-метр + таймер тишины 5.0с) */}
+        {liveMode && (
+          <div style={{ padding: '6px 12px', background: '#052e16', borderTop: '1px solid #166534', display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, color: '#86efac' }}>
+              <span>
+                {isSpeaking ? '🗣️ Спикер говорит (микрофон ждёт)...' : silenceLeft !== null ? `⏳ Пауза тишины — отправка через ${silenceLeft}с...` : '🎧 Живой эфир: говорите, я слушаю...'}
+              </span>
+              <span style={{ fontFamily: 'monospace' }}>{micLevel}%</span>
+            </div>
+            <div style={{ width: '100%', height: 5, background: '#064e3b', borderRadius: 3, overflow: 'hidden' }}>
+              <div style={{ width: `${micLevel}%`, height: '100%', background: micLevel > 14 ? '#22c55e' : '#059669', transition: 'width 0.08s linear' }} />
+            </div>
           </div>
         )}
 
-        <div style={{ padding: 8, borderTop: '1px solid #1e293b', display: 'flex', gap: 6, alignItems: 'flex-end', background: '#070b14' }}>
-          <button onClick={() => toggleMic(false)} title="Диктовать в строку ввода" style={{ padding: '9px 10px', borderRadius: 7, border: 'none', background: micActive && !liveHandsFree ? '#ef4444' : '#1e293b', color: '#fff', fontSize: 13, cursor: 'pointer' }}>{micActive && !liveHandsFree ? '⏹️' : '🎙️'}</button>
-          <button onClick={() => { const next = !liveHandsFree; setLiveHandsFree(next); if (next && !micActive) toggleMic(true); else if (!next && micActive) toggleMic(false); }} title="Живой эфир с Чучей (авто-пауза 1.5с + полный голосовой ответ без эха)" style={{ padding: '9px 9px', borderRadius: 7, border: liveHandsFree ? '1px solid #10b981' : '1px solid #334155', background: liveHandsFree ? '#059669' : '#0f172a', color: '#fff', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>🎧</button>
-          <textarea
-            rows={2}
-            value={inputText}
-            onChange={e => setInputText(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(false); } }}
-            placeholder="Команда Чуче (🎙️ диктовка, 🎧 живой эфир, Enter — отправить)..."
-            style={{ flex: 1, padding: '8px 10px', borderRadius: 8, border: '1px solid #334155', background: '#020617', color: '#fff', fontSize: 13, resize: 'vertical', minHeight: 42, maxHeight: 140, lineHeight: 1.4 }}
+        {/* Нижняя панель ввода */}
+        <div style={{ padding: 8, borderTop: '1px solid #1e293b', background: '#0b1120', display: 'flex', gap: 6, alignItems: 'center' }}>
+          <button onClick={toggleLive} title="Живой эфир (авто-отправка после 5с тишины)" style={{ padding: '7px 9px', borderRadius: 7, background: liveMode ? '#16a34a' : '#1e293b', color: '#fff', border: liveMode ? '1px solid #4ade80' : '1px solid #334155', cursor: 'pointer', fontSize: 13 }}>
+            🎧
+          </button>
+          <button onClick={toggleSingleMic} title="Диктовка в строку ввода" style={{ padding: '7px 9px', borderRadius: 7, background: isRecSingle ? '#dc2626' : '#1e293b', color: '#fff', border: '1px solid #334155', cursor: 'pointer', fontSize: 13 }}>
+            {isRecSingle ? '⏹️' : '🎙️'}
+          </button>
+          <button onClick={() => setAttachCanvas(v => !v)} title="Прикрепить текст из Canvas" style={{ padding: '7px 8px', borderRadius: 7, background: attachCanvas ? '#4f46e5' : '#1e293b', color: '#fff', border: '1px solid #334155', cursor: 'pointer', fontSize: 11 }}>
+            📎
+          </button>
+          <input
+            value={input}
+            onChange={e => setInput(e.target.value)}
+            onKeyDown={e => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), submitText())}
+            placeholder="Напишите Чуче..."
+            style={{ flex: 1, padding: '8px 10px', borderRadius: 7, border: '1px solid #334155', background: '#020617', color: '#f8fafc', fontSize: 13 }}
           />
-          <button onClick={() => handleSend(false)} title="Отправить сообщение" style={{ padding: '10px 14px', borderRadius: 8, background: '#2563eb', color: '#fff', border: 'none', fontWeight: 700, cursor: 'pointer' }}>➤</button>
-          <button onClick={() => handleSend(true)} title="Отправить вместе с Canvas" style={{ padding: '10px 10px', borderRadius: 8, background: '#7c3aed', color: '#fff', border: 'none', fontWeight: 700, fontSize: 11, cursor: 'pointer', whiteSpace: 'nowrap' }}>➤ +Canvas</button>
+          <button onClick={submitText} style={{ padding: '8px 14px', borderRadius: 7, background: '#2563eb', color: '#fff', border: 'none', fontWeight: 700, cursor: 'pointer', fontSize: 12 }}>
+            ➤
+          </button>
         </div>
       </div>
     </div>
