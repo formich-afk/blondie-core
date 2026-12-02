@@ -2,101 +2,88 @@
 import React, { useState, useRef, useEffect } from 'react';
 
 export default function ChatWindow({
-  sessions, activeSession, onSelectSession, onCreateBranch, onRenameBranch, onDeleteBranch,
-  messages, onSendMessage, onSpeakText, isSpeaking, onShutUp, onPinNote, onRetryMsg,
-  pass, setAvatarState, setStatusLog, onMicLevelChange
+  sessions = [], activeSession, onSelectSession, onCreateBranch, onRenameBranch, onDeleteBranch,
+  messages = [], onSendMessage, onSpeakText, isSpeaking, onPinNote, onRetryMsg, pass, setAvatarState, setStatusLog,
+  onMicLevel, onChangeRouter
 }) {
   const [input, setInput] = useState('');
   const [attachCanvas, setAttachCanvas] = useState(false);
 
-  // Режимы голоса: 'OFF' | 'PTT' (удержание) | 'WAKE' (постоянный эфир по позывному Чуча/Умник)
-  const [voiceMode, setVoiceMode] = useState('OFF');
-  const [liveTranscript, setLiveTranscript] = useState('');
-  const [wakeTriggered, setWakeTriggered] = useState(false);
-  const [wakeTargetRole, setWakeTargetRole] = useState(null); // 'AUTO' (Чуча) | 'DEV' (Умник)
-  const [silenceLeft, setSilenceLeft] = useState(null);
-  const [micLevel, setMicLevel] = useState(0);
-  const [noiseThreshold, setNoiseThreshold] = useState(0.16);
+  const [pttActive, setPttActive] = useState(false);
+  const [pttLiveText, setPttLiveText] = useState('');
 
-  const endRef = useRef(null);
-  const voiceModeRef = useRef('OFF');
-  const recRef = useRef(null);
+  const [wakeActive, setWakeActive] = useState(false);
+  const [wakePhase, setWakePhase] = useState('WAIT_WAKE');
+  const [wakeLiveText, setWakeLiveText] = useState('');
+  const [micLevel, setMicLevel] = useState(0);
+  const [noiseGate, setNoiseGate] = useState(0.14);
+  const [silenceLeft, setSilenceLeft] = useState(null);
+
+  const chatEndRef = useRef(null);
+
+  const pttRecRef = useRef(null);
+  const pttHoldRef = useRef(false);
   const pttFinalRef = useRef('');
   const pttInterimRef = useRef('');
+
   const wakeActiveRef = useRef(false);
-  const wakeRoleRef = useRef(null);
-  const wakeCommandRef = useRef('');
+  const wakeRecRef = useRef(null);
+  const wakePhaseRef = useRef('WAIT_WAKE');
+  const wakeCapturedRef = useRef('');
   const wakeInterimRef = useRef('');
-
-  const streamRef = useRef(null);
-  const audioCtxRef = useRef(null);
-  const rafRef = useRef(null);
-  const lastSoundTsRef = useRef(0);
-  const noiseThreshRef = useRef(0.16);
+  const wakeTargetModeRef = useRef(null);
   const isSpeakingRef = useRef(false);
+  const noiseGateRef = useRef(0.14);
 
-  useEffect(() => { noiseThreshRef.current = noiseThreshold; }, [noiseThreshold]);
+  const audioCtxRef = useRef(null);
+  const streamRef = useRef(null);
+  const rafRef = useRef(null);
+  const lastVoiceTsRef = useRef(0);
+  const voiceBurstMsRef = useRef(0);
+
   useEffect(() => { isSpeakingRef.current = isSpeaking; }, [isSpeaking]);
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
+  useEffect(() => { noiseGateRef.current = noiseGate; }, [noiseGate]);
+  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, pttLiveText, wakeLiveText]);
 
   useEffect(() => {
     return () => {
-      cleanupAllAudio();
+      pttHoldRef.current = false;
+      wakeActiveRef.current = false;
+      try { pttRecRef.current?.stop(); } catch (_) {}
+      try { wakeRecRef.current?.stop(); } catch (_) {}
+      stopAudioMonitor();
     };
   }, []);
-
-  function updateMicLevel(val) {
-    setMicLevel(val);
-    if (onMicLevelChange) onMicLevelChange(val);
-  }
-
-  function cleanupAudioMeter() {
-    if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
-    if (audioCtxRef.current) { try { audioCtxRef.current.close(); } catch (_) {} audioCtxRef.current = null; }
-    if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
-    updateMicLevel(0);
-  }
-
-  function cleanupRecognition() {
-    if (recRef.current) {
-      try { recRef.current.onend = null; recRef.current.onerror = null; recRef.current.onresult = null; recRef.current.stop(); } catch (_) {}
-      recRef.current = null;
-    }
-  }
-
-  function cleanupAllAudio() {
-    voiceModeRef.current = 'OFF';
-    setVoiceMode('OFF');
-    wakeActiveRef.current = false;
-    setWakeTriggered(false);
-    setWakeTargetRole(null);
-    setSilenceLeft(null);
-    setLiveTranscript('');
-    cleanupRecognition();
-    cleanupAudioMeter();
-    setAvatarState('SLEEP');
-  }
 
   function getSpeechRecognitionCtor() {
     if (typeof window === 'undefined') return null;
     return window.SpeechRecognition || window.webkitSpeechRecognition || null;
   }
 
-  // ==================== РЕЖИМ 1: PTT (Удержание кнопкой мышью / пальцем) ====================
-  function startPTT(e) {
+  function interruptBotSpeech() {
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
+    isSpeakingRef.current = false;
+  }
+
+  function startPttHold(e) {
     if (e && e.preventDefault) e.preventDefault();
-    if (voiceModeRef.current === 'WAKE') cleanupAllAudio();
+    if (pttHoldRef.current) return;
+    if (wakeActiveRef.current) stopWakeLoop();
+
     const SR = getSpeechRecognitionCtor();
     if (!SR) {
-      setStatusLog('Браузер не поддерживает потоковый SpeechRecognition');
+      setStatusLog('Браузер не поддерживает синхронный SpeechRecognition');
       return;
     }
-    if (onShutUp) onShutUp();
+
+    interruptBotSpeech();
+    pttHoldRef.current = true;
     pttFinalRef.current = '';
     pttInterimRef.current = '';
-    setLiveTranscript('');
-    voiceModeRef.current = 'PTT';
-    setVoiceMode('PTT');
+    setPttLiveText('');
+    setPttActive(true);
     setAvatarState('LISTENING');
 
     const rec = new SR();
@@ -106,71 +93,62 @@ export default function ChatWindow({
 
     rec.onresult = (ev) => {
       let fin = '';
-      let inter = '';
+      let intr = '';
       for (let i = 0; i < ev.results.length; i++) {
         const res = ev.results[i];
-        if (res.isFinal) fin += res[0].transcript + ' ';
-        else inter += res[0].transcript;
+        const txt = res[0]?.transcript || '';
+        if (res.isFinal) fin += txt + ' ';
+        else intr += txt;
       }
       pttFinalRef.current = fin.trim();
-      pttInterimRef.current = inter.trim();
-      setLiveTranscript((fin + ' ' + inter).trim());
+      pttInterimRef.current = intr.trim();
+      setPttLiveText((fin + ' ' + intr).trim());
     };
 
     rec.onerror = (ev) => {
       if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
-        setStatusLog('PTT микрофон: ' + ev.error);
+        setStatusLog('Ошибка рации: ' + ev.error);
       }
     };
 
     rec.onend = () => {
-      if (voiceModeRef.current === 'PTT') {
+      if (pttHoldRef.current) {
         try { rec.start(); } catch (_) {}
+        return;
+      }
+      const full = (pttFinalRef.current + ' ' + pttInterimRef.current).trim();
+      setPttActive(false);
+      setPttLiveText('');
+      setAvatarState('SLEEP');
+      if (full) {
+        onSendMessage(full, true, attachCanvas, null, null);
+        setAttachCanvas(false);
       }
     };
 
-    recRef.current = rec;
-    try { rec.start(); } catch (_) {}
+    pttRecRef.current = rec;
+    try { rec.start(); } catch (err) {
+      pttHoldRef.current = false;
+      setPttActive(false);
+      setStatusLog('Не удалось запустить микрофон: ' + err.message);
+    }
   }
 
-  function stopAndSendPTT(e) {
+  function endPttHold(e) {
     if (e && e.preventDefault) e.preventDefault();
-    if (voiceModeRef.current !== 'PTT') return;
-    voiceModeRef.current = 'OFF';
-    setVoiceMode('OFF');
-    setAvatarState('SLEEP');
-
-    const rec = recRef.current;
-    recRef.current = null;
-    if (rec) {
-      try { rec.onend = null; rec.stop(); } catch (_) {}
-    }
-
+    if (!pttHoldRef.current) return;
+    pttHoldRef.current = false;
     setTimeout(() => {
-      const fullText = (pttFinalRef.current + ' ' + pttInterimRef.current).replace(/\s+/g, ' ').trim();
-      pttFinalRef.current = '';
-      pttInterimRef.current = '';
-      setLiveTranscript('');
-      if (fullText) {
-        onSendMessage(fullText, true, attachCanvas);
-        setAttachCanvas(false);
-      }
-    }, 180);
+      try { pttRecRef.current?.stop(); } catch (_) {}
+    }, 220);
   }
 
-  // ==================== РЕЖИМ 2: WAKE-WORD (Постоянный эфир + позывные Чуча / Умник + 5с таймер) ====================
-  async function startWakeMode() {
-    const SR = getSpeechRecognitionCtor();
-    if (!SR) {
-      setStatusLog('Браузер не поддерживает потоковый SpeechRecognition');
-      return;
-    }
+  async function startAudioMonitor() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
       });
       streamRef.current = stream;
-
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       const ctx = new AudioCtx();
       audioCtxRef.current = ctx;
@@ -178,189 +156,228 @@ export default function ChatWindow({
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 512;
       src.connect(analyser);
-      const dataArr = new Uint8Array(analyser.fftSize);
+      const data = new Uint8Array(analyser.fftSize);
 
-      voiceModeRef.current = 'WAKE';
-      setVoiceMode('WAKE');
-      wakeActiveRef.current = false;
-      wakeRoleRef.current = null;
-      wakeCommandRef.current = '';
-      wakeInterimRef.current = '';
-      setWakeTriggered(false);
-      setWakeTargetRole(null);
-      setSilenceLeft(null);
-      setLiveTranscript('');
-      setAvatarState('LISTENING');
-      lastSoundTsRef.current = Date.now();
+      let lastTick = performance.now();
+      const loop = (now) => {
+        if (!wakeActiveRef.current) return;
+        const dt = now - lastTick;
+        lastTick = now;
 
-      const monitorLoop = () => {
-        if (voiceModeRef.current !== 'WAKE') return;
-        analyser.getByteTimeDomainData(dataArr);
+        analyser.getByteTimeDomainData(data);
         let sum = 0;
-        for (let i = 0; i < dataArr.length; i++) {
-          const v = (dataArr[i] - 128) / 128;
+        for (let i = 0; i < data.length; i++) {
+          const v = (data[i] - 128) / 128;
           sum += v * v;
         }
-        const rms = Math.sqrt(sum / dataArr.length);
-        const norm = Math.min(1, rms * 3.8);
-        updateMicLevel(norm);
+        const rms = Math.min(1, Math.sqrt(sum / data.length) * 3.0);
+        setMicLevel(rms);
+        if (onMicLevel) onMicLevel(rms);
 
-        const activeThresh = isSpeakingRef.current
-          ? Math.min(0.65, noiseThreshRef.current + 0.12)
-          : noiseThreshRef.current;
+        const baseGate = noiseGateRef.current;
+        const effectiveGate = isSpeakingRef.current ? Math.min(0.65, baseGate + 0.08) : baseGate;
 
-        if (norm > activeThresh) {
-          lastSoundTsRef.current = Date.now();
-          if (wakeActiveRef.current) setSilenceLeft(5.0);
-        } else if (wakeActiveRef.current) {
-          const silentSec = (Date.now() - lastSoundTsRef.current) / 1000;
-          const rem = Math.max(0, 5.0 - silentSec);
-          setSilenceLeft(Number(rem.toFixed(1)));
-          if (silentSec >= 5.0) {
+        if (rms > effectiveGate) {
+          voiceBurstMsRef.current += dt;
+          if (isSpeakingRef.current && voiceBurstMsRef.current >= 180) {
+            interruptBotSpeech();
+          }
+          if (wakePhaseRef.current === 'CAPTURING') {
+            lastVoiceTsRef.current = Date.now();
+            setSilenceLeft(2.5);
+          }
+        } else {
+          voiceBurstMsRef.current = 0;
+        }
+
+        if (wakePhaseRef.current === 'CAPTURING') {
+          const silentSec = (Date.now() - lastVoiceTsRef.current) / 1000;
+          const rem = Math.max(0, 2.5 - silentSec);
+          setSilenceLeft(rem);
+          if (rem <= 0) {
             flushWakeCommand();
           }
+        } else {
+          setSilenceLeft(null);
         }
-        rafRef.current = requestAnimationFrame(monitorLoop);
-      };
-      rafRef.current = requestAnimationFrame(monitorLoop);
 
-      launchWakeRecognition(SR);
+        rafRef.current = requestAnimationFrame(loop);
+      };
+      rafRef.current = requestAnimationFrame(loop);
     } catch (e) {
-      setStatusLog('Ошибка микрофона: ' + e.message);
-      cleanupAllAudio();
+      setStatusLog('Нет доступа к микрофону: ' + e.message);
+      stopWakeLoop();
     }
   }
 
-  function launchWakeRecognition(SR) {
-    if (voiceModeRef.current !== 'WAKE') return;
-    cleanupRecognition();
+  function stopAudioMonitor() {
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    rafRef.current = null;
+    try { streamRef.current?.getTracks().forEach(t => t.stop()); } catch (_) {}
+    streamRef.current = null;
+    try { audioCtxRef.current?.close(); } catch (_) {}
+    audioCtxRef.current = null;
+    setMicLevel(0);
+    if (onMicLevel) onMicLevel(0);
+  }
+
+  function flushWakeCommand() {
+    if (wakePhaseRef.current !== 'CAPTURING') return;
+    const raw = (wakeCapturedRef.current + ' ' + wakeInterimRef.current).trim();
+    const targetMode = wakeTargetModeRef.current;
+
+    wakePhaseRef.current = 'WAIT_WAKE';
+    setWakePhase('WAIT_WAKE');
+    wakeCapturedRef.current = '';
+    wakeInterimRef.current = '';
+    wakeTargetModeRef.current = null;
+    setWakeLiveText('');
+    setSilenceLeft(null);
+
+    try { wakeRecRef.current?.stop(); } catch (_) {}
+
+    const cleaned = raw.replace(/^(?:чуча|умник)[,\s.!?:;-]*/i, '').trim() || raw;
+    if (cleaned) {
+      if (targetMode && onChangeRouter) onChangeRouter(targetMode);
+      onSendMessage(cleaned, true, attachCanvas, targetMode, null);
+      setAttachCanvas(false);
+    }
+  }
+
+  function startWakeRecognition() {
+    const SR = getSpeechRecognitionCtor();
+    if (!SR) {
+      setStatusLog('Браузер не поддерживает постоянный SpeechRecognition');
+      return;
+    }
     const rec = new SR();
     rec.lang = 'ru-RU';
     rec.continuous = true;
     rec.interimResults = true;
 
     rec.onresult = (ev) => {
-      if (voiceModeRef.current !== 'WAKE') return;
-      let chunk = '';
+      if (!wakeActiveRef.current) return;
+      let latestChunk = '';
       for (let i = ev.resultIndex; i < ev.results.length; i++) {
-        chunk += ev.results[i][0].transcript + ' ';
+        latestChunk += ev.results[i][0]?.transcript || '';
       }
-      const cleanChunk = chunk.replace(/\s+/g, ' ').trim();
-      if (!cleanChunk) return;
+      const low = latestChunk.toLowerCase();
 
-      // Поиск позывных "Чуча" или "Умник"
-      const wakeMatch = cleanChunk.match(/(?:^|\s|[,.!?])(чуч[ауеио]?|умник[ауеи]?)(?:[\s,.!?]+(.*))?$/i);
-      if (wakeMatch) {
-        const rawCall = wakeMatch[1].toLowerCase();
-        const role = rawCall.startsWith('умник') ? 'DEV' : 'AUTO';
-        const tail = (wakeMatch[2] || '').trim();
+      if (wakePhaseRef.current === 'WAIT_WAKE') {
+        const mChucha = low.match(/чуча[\s,!?.:-]*(.*)/i);
+        const mUmnik = low.match(/умник[\s,!?.:-]*(.*)/i);
+        if (mChucha || mUmnik) {
+          interruptBotSpeech();
+          const isEngineer = Boolean(mUmnik && (!mChucha || low.indexOf('умник') < low.indexOf('чуча')));
+          const newMode = isEngineer ? 'DEV' : 'AUTO';
+          wakeTargetModeRef.current = newMode;
+          if (onChangeRouter) onChangeRouter(newMode);
 
-        if (onShutUp) onShutUp(); // Перебивание, если бот говорил
-        wakeActiveRef.current = true;
-        wakeRoleRef.current = role;
-        wakeCommandRef.current = '';
-        wakeInterimRef.current = tail;
-        lastSoundTsRef.current = Date.now();
-
-        setWakeTriggered(true);
-        setWakeTargetRole(role);
-        setSilenceLeft(5.0);
-        setLiveTranscript(tail);
-        return;
-      }
-
-      if (wakeActiveRef.current) {
-        lastSoundTsRef.current = Date.now();
-        setSilenceLeft(5.0);
-
-        let fullSinceWake = '';
-        for (let i = 0; i < ev.results.length; i++) {
-          fullSinceWake += ev.results[i][0].transcript + ' ';
+          const tail = (isEngineer ? mUmnik[1] : mChucha[1]) || '';
+          wakePhaseRef.current = 'CAPTURING';
+          setWakePhase('CAPTURING');
+          wakeCapturedRef.current = tail.trim();
+          wakeInterimRef.current = '';
+          setWakeLiveText(tail.trim());
+          lastVoiceTsRef.current = Date.now();
+          setSilenceLeft(2.5);
+          setAvatarState('LISTENING');
         }
-        const mAll = fullSinceWake.match(/(?:чуч[ауеио]?|умник[ауеи]?)[\s,.!?]*(.*)$/i);
-        const extracted = mAll ? mAll[1].replace(/\s+/g, ' ').trim() : cleanChunk;
-        wakeCommandRef.current = extracted;
-        setLiveTranscript(extracted);
+      } else if (wakePhaseRef.current === 'CAPTURING') {
+        interruptBotSpeech();
+        let fin = '';
+        let intr = '';
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          const r = ev.results[i];
+          const t = r[0]?.transcript || '';
+          if (r.isFinal) fin += t + ' ';
+          else intr += t;
+        }
+        if (fin.trim()) {
+          wakeCapturedRef.current = (wakeCapturedRef.current + ' ' + fin.trim()).trim();
+        }
+        wakeInterimRef.current = intr.trim();
+        setWakeLiveText((wakeCapturedRef.current + ' ' + wakeInterimRef.current).trim());
+        lastVoiceTsRef.current = Date.now();
+        setSilenceLeft(2.5);
       }
     };
 
     rec.onerror = (ev) => {
       if (ev.error === 'not-allowed') {
-        setStatusLog('Доступ к микрофону запрещён браузером');
-        cleanupAllAudio();
+        setStatusLog('Доступ к микрофону запрещён');
+        stopWakeLoop();
       }
     };
 
     rec.onend = () => {
-      if (voiceModeRef.current === 'WAKE') {
-        setTimeout(() => launchWakeRecognition(SR), 150);
+      if (wakeActiveRef.current) {
+        setTimeout(() => {
+          if (wakeActiveRef.current) startWakeRecognition();
+        }, 120);
       }
     };
 
-    recRef.current = rec;
+    wakeRecRef.current = rec;
     try { rec.start(); } catch (_) {}
   }
 
-  function flushWakeCommand() {
-    if (!wakeActiveRef.current) return;
-    const cmdText = (wakeCommandRef.current || wakeInterimRef.current || '').replace(/\s+/g, ' ').trim();
-    const targetRole = wakeRoleRef.current || 'AUTO';
-
-    wakeActiveRef.current = false;
-    wakeRoleRef.current = null;
-    wakeCommandRef.current = '';
-    wakeInterimRef.current = '';
-    setWakeTriggered(false);
-    setWakeTargetRole(null);
+  async function toggleWakeLoop() {
+    if (wakeActiveRef.current) {
+      stopWakeLoop();
+      return;
+    }
+    wakeActiveRef.current = true;
+    wakePhaseRef.current = 'WAIT_WAKE';
+    setWakeActive(true);
+    setWakePhase('WAIT_WAKE');
+    setWakeLiveText('');
     setSilenceLeft(null);
-    setLiveTranscript('');
-
-    // Перезапускаем распознаватель, чтобы очистить внутренний буфер результатов
-    const SR = getSpeechRecognitionCtor();
-    if (SR && voiceModeRef.current === 'WAKE') launchWakeRecognition(SR);
-
-    if (cmdText) {
-      onSendMessage(cmdText, true, attachCanvas, targetRole);
-      setAttachCanvas(false);
-    }
+    setAvatarState('LISTENING');
+    await startAudioMonitor();
+    startWakeRecognition();
   }
 
-  function toggleWakeMode() {
-    if (voiceModeRef.current === 'WAKE') cleanupAllAudio();
-    else {
-      if (voiceModeRef.current === 'PTT') cleanupAllAudio();
-      startWakeMode();
-    }
+  function stopWakeLoop() {
+    wakeActiveRef.current = false;
+    wakePhaseRef.current = 'WAIT_WAKE';
+    setWakeActive(false);
+    setWakePhase('WAIT_WAKE');
+    setWakeLiveText('');
+    setSilenceLeft(null);
+    try { wakeRecRef.current?.stop(); } catch (_) {}
+    stopAudioMonitor();
+    setAvatarState('SLEEP');
   }
 
-  function sendText() {
+  function handleSend() {
     const t = input.trim();
     if (!t) return;
-    onSendMessage(t, false, attachCanvas);
     setInput('');
+    onSendMessage(t, false, attachCanvas, null, null);
     setAttachCanvas(false);
   }
 
+  const pct = Math.min(100, Math.round(micLevel * 100));
+  const gatePct = Math.min(100, Math.round(noiseGate * 100));
+
   return (
-    <div style={{ flex: 1, display: 'flex', overflow: 'hidden', background: '#0b0f19', color: '#e2e8f0' }}>
-      {/* ЛЕВАЯ ПАНЕЛЬ ВЕТОК */}
-      <div style={{ width: 205, borderRight: '1px solid #1e293b', background: '#070b14', display: 'flex', flexDirection: 'column', padding: 8, gap: 6, flexShrink: 0 }}>
-        <div style={{ display: 'flex', gap: 4 }}>
-          <button onClick={onCreateBranch} style={{ flex: 1, padding: '6px 8px', borderRadius: 6, background: '#2563eb', color: '#fff', border: 'none', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>+ Новая ветка</button>
-          <button onClick={onRenameBranch} title="Переименовать" style={{ padding: '6px 7px', borderRadius: 6, background: '#1e293b', color: '#cbd5e1', border: 'none', fontSize: 11, cursor: 'pointer' }}>✏️</button>
-        </div>
+    <div style={{ display: 'flex', flex: 1, height: '100%', overflow: 'hidden', background: '#070b14', color: '#e2e8f0' }}>
+      <div style={{ width: 205, borderRight: '1px solid #1e293b', background: '#090f1d', display: 'flex', flexDirection: 'column', padding: 8, gap: 6, flexShrink: 0 }}>
+        <button onClick={onCreateBranch} style={{ padding: '7px 10px', borderRadius: 7, background: '#2563eb', color: '#fff', border: 'none', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}>
+          + Новая ветка
+        </button>
         <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
-          {(sessions || []).map(s => {
-            const active = s.session_id === activeSession;
+          {sessions.map(s => {
+            const act = s.session_id === activeSession;
             return (
-              <div key={s.session_id} onClick={() => onSelectSession(s.session_id)} style={{
-                padding: '6px 8px', borderRadius: 6, cursor: 'pointer', fontSize: 11,
-                background: active ? '#1e3a8a' : '#0f172a', border: active ? '1px solid #3b82f6' : '1px solid #1e293b',
-                display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4
-              }}>
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: active ? '#fff' : '#94a3b8' }}>{s.title}</span>
-                {sessions.length > 1 && (
-                  <button onClick={e => { e.stopPropagation(); onDeleteBranch(s.session_id); }} style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', fontSize: 10 }}>✕</button>
+              <div key={s.session_id} onClick={() => onSelectSession(s.session_id)} style={{ padding: '7px 8px', borderRadius: 7, background: act ? '#1e293b' : 'transparent', border: act ? '1px solid #3b82f6' : '1px solid transparent', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, fontWeight: act ? 700 : 400 }}>{s.title}</span>
+                {act && (
+                  <span style={{ display: 'flex', gap: 4, marginLeft: 4 }}>
+                    <button onClick={e => { e.stopPropagation(); onRenameBranch(); }} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 11 }}>✏️</button>
+                    <button onClick={e => { e.stopPropagation(); onDeleteBranch(s.session_id); }} style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', fontSize: 11 }}>🗑️</button>
+                  </span>
                 )}
               </div>
             );
@@ -368,149 +385,120 @@ export default function ChatWindow({
         </div>
       </div>
 
-      {/* ПРАВАЯ ЧАСТЬ: ЛЕНТА ЧАТА И УПРАВЛЕНИЕ */}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <div style={{ flex: 1, overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
           {messages.length === 0 && (
-            <div style={{ color: '#64748b', fontSize: 12, textAlign: 'center', marginTop: 40 }}>
-              Ветка готова. Зажми <b>🎙️</b> для прямой рации или включи <b>🎧</b> и позови <b>«Чуча...»</b> или <b>«Умник...»</b>.
+            <div style={{ color: '#64748b', fontSize: 13, textAlign: 'center', marginTop: 40 }}>
+              Ветка пуста. Зажмите 🎙️ для быстрой рации или включите 🎧 для фонового эфира по позывным «Чуча» / «Умник».
             </div>
           )}
           {messages.map((m, idx) => {
             const isUser = m.role === 'user';
+            const cleanBody = String(m.message || '').replace(/^\[[^\n]*T=\d+\.\d+[^\n]*\]\s*/i, '').trim();
             return (
-              <div key={idx} style={{
-                alignSelf: isUser ? 'flex-end' : 'flex-start',
-                maxWidth: '84%',
-                background: isUser ? '#1d4ed8' : '#111827',
-                border: isUser ? 'none' : '1px solid #1f2937',
-                borderRadius: 12,
-                padding: '9px 13px',
-                fontSize: 13,
-                lineHeight: 1.5,
-                whiteSpace: 'pre-wrap'
-              }}>
-                {!isUser && m.meta && (
-                  <div style={{ fontSize: 10, color: '#94a3b8', marginBottom: 4, display: 'flex', gap: 8, alignItems: 'center', borderBottom: '1px solid #1e293b', paddingBottom: 3 }}>
-                    <span style={{ fontWeight: 700, color: m.meta.speakerGender === 'male' ? '#38bdf8' : '#f472b6' }}>{m.meta.roleLabel}</span>
-                    <span>·</span>
-                    <span>{m.meta.usedModel}</span>
-                    {m.meta.elapsedSec && <><span>·</span><span>⏱ {m.meta.elapsedSec}с</span></>}
+              <div key={idx} style={{ alignSelf: isUser ? 'flex-end' : 'flex-start', maxWidth: '84%', background: isUser ? '#1d4ed8' : '#111827', border: isUser ? 'none' : '1px solid #1f2937', padding: '9px 12px', borderRadius: 12, fontSize: 13, lineHeight: 1.48, whiteSpace: 'pre-wrap' }}>
+                {!isUser && !m.isTemp && (m.roleLabel || m.model) && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 10.5, color: '#94a3b8', marginBottom: 5, paddingBottom: 4, borderBottom: '1px solid #1e293b', fontFamily: 'monospace' }}>
+                    <span style={{ color: m.speakerGender === 'male' ? '#38bdf8' : '#f472b6', fontWeight: 700 }}>{m.roleLabel || '⚡ Чуча'}</span>
+                    {m.model && <span>· {m.model}</span>}
+                    {m.elapsedSec && <span>· ⏱ {m.elapsedSec}с</span>}
                   </div>
                 )}
-                <div>{m.message}</div>
+                <div>{cleanBody}</div>
                 {!isUser && !m.isTemp && (
                   <div style={{ display: 'flex', gap: 8, marginTop: 6, opacity: 0.85 }}>
-                    <button onClick={() => onSpeakText(m.message, null, m.meta?.speakerGender || 'female')} title="Озвучить" style={{ background: '#1e293b', border: 'none', color: '#cbd5e1', borderRadius: 5, padding: '2px 7px', fontSize: 11, cursor: 'pointer' }}>🔊</button>
-                    <button onClick={() => onPinNote(m.message, m.meta?.roleLabel || 'CHUCHA')} title="В память" style={{ background: '#1e293b', border: 'none', color: '#cbd5e1', borderRadius: 5, padding: '2px 7px', fontSize: 11, cursor: 'pointer' }}>📌</button>
-                    <button onClick={() => onRetryMsg(idx)} title="Повторить" style={{ background: '#1e293b', border: 'none', color: '#cbd5e1', borderRadius: 5, padding: '2px 7px', fontSize: 11, cursor: 'pointer' }}>🔄</button>
+                    <button onClick={() => onSpeakText && onSpeakText(cleanBody, null, m.speakerGender || 'female')} title="Озвучить" style={{ background: '#1e293b', border: '1px solid #334155', borderRadius: 5, color: '#38bdf8', cursor: 'pointer', fontSize: 11, padding: '2px 7px' }}>🔊</button>
+                    <button onClick={() => onPinNote(cleanBody, m.roleLabel || 'CHUCHA')} title="В память" style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 11 }}>📌</button>
+                    <button onClick={() => onRetryMsg(idx)} title="Повторить" style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 11 }}>🔄</button>
                   </div>
                 )}
               </div>
             );
           })}
-          <div ref={endRef} />
+          <div ref={chatEndRef} />
         </div>
 
-        {/* ПАНЕЛЬ ЖИВОГО СЛУХА / ДАТЧИК ГРОМКОСТИ / ПОЗЫВНЫЕ / 5с ТАЙМЕР */}
-        {voiceMode !== 'OFF' && (
-          <div style={{ padding: '8px 12px', background: '#090d16', borderTop: '1px solid #1e293b', display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11 }}>
-              {voiceMode === 'PTT' ? (
-                <span style={{ color: '#f472b6', fontWeight: 700 }}>🎙️ РАЦИЯ (PTT): говорите, отпустите кнопку для отправки в чат...</span>
-              ) : wakeTriggered ? (
-                <span style={{ color: wakeTargetRole === 'DEV' ? '#38bdf8' : '#f472b6', fontWeight: 700 }}>
-                  {wakeTargetRole === 'DEV' ? '💻 УМНИК СЛУШАЕТ' : '⚡ ЧУЧА СЛУШАЕТ'} · отправка через: <b style={{ fontSize: 13 }}>{silenceLeft !== null ? silenceLeft.toFixed(1) : '5.0'}с</b>
-                </span>
-              ) : (
-                <span style={{ color: '#34d399', fontWeight: 700 }}>🎧 ЭФИР АКТИВЕН — жду позывной «Чуча» или «Умник»...</span>
-              )}
-
-              {voiceMode === 'WAKE' && wakeTriggered && (
-                <button onClick={flushWakeCommand} style={{ padding: '2px 8px', borderRadius: 5, background: '#10b981', color: '#022c22', border: 'none', fontWeight: 700, fontSize: 10, cursor: 'pointer' }}>⚡ Отправить сейчас</button>
-              )}
-            </div>
-
-            {/* ШКАЛА ГРОМКОСТИ И ПОРОГ ШУМА ДЛЯ РЕЖИМА WAKE */}
-            {voiceMode === 'WAKE' && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: 10, color: '#94a3b8', whiteSpace: 'nowrap' }}>Громкость:</span>
-                <div style={{ flex: 1, height: 8, background: '#1e293b', borderRadius: 4, position: 'relative', overflow: 'hidden' }}>
-                  <div style={{
-                    width: Math.round(micLevel * 100) + '%',
-                    height: '100%',
-                    background: micLevel > noiseThreshold ? '#10b981' : '#475569',
-                    transition: 'width 60ms linear'
-                  }} />
-                  <div style={{
-                    position: 'absolute', top: 0, bottom: 0,
-                    left: Math.round(noiseThreshold * 100) + '%',
-                    width: 2, background: '#fbbf24'
-                  }} title="Порог срабатывания тишины" />
-                </div>
-                <span style={{ fontSize: 10, color: '#94a3b8', whiteSpace: 'nowrap' }}>Порог: {Math.round(noiseThreshold * 100)}%</span>
-                <input
-                  type="range" min="0.05" max="0.45" step="0.01"
-                  value={noiseThreshold}
-                  onChange={e => setNoiseThreshold(parseFloat(e.target.value))}
-                  style={{ width: 75, accentColor: '#fbbf24', cursor: 'pointer' }}
-                />
-              </div>
-            )}
-
-            {/* СИНХРОННАЯ РАСШИФРОВКА В РЕАЛЬНОМ ВРЕМЕНИ */}
-            {liveTranscript && (
-              <div style={{ fontSize: 12, color: '#f8fafc', background: '#1e293b', padding: '5px 9px', borderRadius: 6, borderLeft: '3px solid #ec4899' }}>
-                💬 {liveTranscript}
-              </div>
-            )}
+        {pttActive && (
+          <div style={{ margin: '0 10px 6px', padding: '8px 12px', borderRadius: 8, background: '#3b0764', border: '1px solid #ec4899', color: '#fdf2f8', fontSize: 12 }}>
+            <div style={{ fontWeight: 700, marginBottom: 3 }}>🎙️ Рация PTT активна — отпустите кнопку для мгновенной отправки:</div>
+            <div style={{ color: '#f9a8d4', minHeight: 16 }}>{pttLiveText || 'Говорите...'}</div>
           </div>
         )}
 
-        {/* НИЖНЯЯ ПАНЕЛЬ ВВОДА И КНОПОК ГОЛОСА */}
-        <div style={{ padding: 10, borderTop: '1px solid #1e293b', background: '#070b14', display: 'flex', gap: 6, alignItems: 'center' }}>
-          <button
-            onClick={() => setAttachCanvas(v => !v)}
-            title="Прикрепить содержимое Canvas"
-            style={{ padding: '8px 9px', borderRadius: 8, background: attachCanvas ? '#4f46e5' : '#1e293b', color: '#fff', border: 'none', cursor: 'pointer', fontSize: 12 }}
-          >📎</button>
+        {wakeActive && (
+          <div style={{ margin: '0 10px 6px', padding: '8px 12px', borderRadius: 8, background: wakePhase === 'CAPTURING' ? '#064e3b' : '#0f172a', border: wakePhase === 'CAPTURING' ? '1px solid #10b981' : '1px solid #334155', color: '#ecfdf5', fontSize: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
+              <span style={{ fontWeight: 700 }}>
+                {wakePhase === 'CAPTURING'
+                  ? `🟢 Позывной принят! Отправка через: ${(silenceLeft ?? 2.5).toFixed(1)}с`
+                  : '🎧 Фоновый эфир — скажите «Чуча» или «Умник»...'}
+              </span>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                {wakePhase === 'CAPTURING' && (
+                  <button onClick={flushWakeCommand} style={{ padding: '2px 8px', borderRadius: 5, background: '#10b981', color: '#022c22', border: 'none', fontWeight: 800, fontSize: 11, cursor: 'pointer' }}>⚡ Отправить сейчас</button>
+                )}
+                <span style={{ fontSize: 11, opacity: 0.85 }}>Громкость: {pct}%</span>
+              </div>
+            </div>
 
-          {/* КНОПКА PTT: ТОЛЬКО УДЕРЖАНИЕ МЫШКОЙ ИЛИ ПАЛЬЦЕМ */}
+            <div style={{ position: 'relative', height: 7, background: '#1e293b', borderRadius: 4, overflow: 'hidden', marginBottom: 6 }}>
+              <div style={{ width: pct + '%', height: '100%', background: pct >= gatePct ? '#34d399' : '#64748b', transition: 'width 0.08s' }} />
+              <div style={{ position: 'absolute', top: 0, bottom: 0, left: gatePct + '%', width: 2, background: '#facc15' }} />
+            </div>
+
+            {wakePhase === 'CAPTURING' && (
+              <div style={{ color: '#a7f3d0', fontSize: 12, marginBottom: 5, fontStyle: 'italic' }}>
+                «{wakeLiveText || 'слушаю команду...'}»
+              </div>
+            )}
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#cbd5e1' }}>
+              <span>Порог шума ({gatePct}%):</span>
+              <input type="range" min="5" max="45" value={gatePct} onChange={e => setNoiseGate(Number(e.target.value) / 100)} style={{ flex: 1, cursor: 'pointer' }} />
+            </div>
+          </div>
+        )}
+
+        <div style={{ padding: 10, borderTop: '1px solid #1e293b', background: '#090f1d', display: 'flex', gap: 6, alignItems: 'center' }}>
           <button
-            onPointerDown={startPTT}
-            onPointerUp={stopAndSendPTT}
-            onPointerCancel={stopAndSendPTT}
+            onPointerDown={startPttHold}
+            onPointerUp={endPttHold}
+            onPointerLeave={endPttHold}
+            onPointerCancel={endPttHold}
             onContextMenu={e => e.preventDefault()}
-            title="Зажмите мышкой или пальцем для прямой речи (отпустите для отправки в чат)"
+            title="Зажмите мышкой или пальцем для синхронной диктовки, отпустите для отправки"
             style={{
-              padding: '8px 12px', borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 700,
-              userSelect: 'none', WebkitUserSelect: 'none', touchAction: 'none',
-              background: voiceMode === 'PTT' ? '#ec4899' : '#1e293b',
-              color: '#fff',
-              boxShadow: voiceMode === 'PTT' ? '0 0 12px #ec4899' : 'none'
+              padding: '8px 11px', borderRadius: 8, border: pttActive ? '1px solid #f472b6' : '1px solid #334155',
+              background: pttActive ? '#db2777' : '#1e293b', color: '#fff', cursor: 'pointer',
+              userSelect: 'none', touchAction: 'none', fontWeight: pttActive ? 800 : 500
             }}
-          >{voiceMode === 'PTT' ? '🎙️ Говорите...' : '🎙️'}</button>
+          >
+            {pttActive ? '🔴 Говорите...' : '🎙️'}
+          </button>
 
-          {/* КНОПКА ПОСТОЯННОГО ЭФИРА ПО ПОЗЫВНОМУ ЧУЧА / УМНИК */}
           <button
-            onClick={toggleWakeMode}
-            title="Постоянный эфир по позывному «Чуча» или «Умник»"
+            onClick={toggleWakeLoop}
+            title="Постоянный эфир: реагирует только на позывные «Чуча» и «Умник»"
             style={{
-              padding: '8px 11px', borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 700,
-              background: voiceMode === 'WAKE' ? '#10b981' : '#1e293b',
-              color: voiceMode === 'WAKE' ? '#022c22' : '#fff',
-              boxShadow: voiceMode === 'WAKE' ? '0 0 12px #10b981' : 'none'
+              padding: '8px 10px', borderRadius: 8, border: '1px solid #334155',
+              background: wakeActive ? '#059669' : '#1e293b', color: '#fff', cursor: 'pointer'
             }}
-          >{voiceMode === 'WAKE' ? '🎧 Эфир' : '🎧'}</button>
+          >
+            {wakeActive ? '🟢🎧' : '🎧'}
+          </button>
+
+          <button onClick={() => setAttachCanvas(!attachCanvas)} title="Прикрепить Canvas" style={{ padding: '8px 9px', borderRadius: 8, border: '1px solid #334155', background: attachCanvas ? '#4f46e5' : '#1e293b', color: '#fff', cursor: 'pointer', fontSize: 12 }}>
+            📎
+          </button>
 
           <input
             value={input}
             onChange={e => setInput(e.target.value)}
-            onKeyDown={e => e.key === 'Enter' && sendText()}
+            onKeyDown={e => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), handleSend())}
             placeholder="Напишите сообщение или зажмите 🎙️..."
-            style={{ flex: 1, padding: '8px 12px', borderRadius: 8, border: '1px solid #334155', background: '#0f172a', color: '#f8fafc', fontSize: 13 }}
+            style={{ flex: 1, padding: '9px 12px', borderRadius: 8, border: '1px solid #334155', background: '#020617', color: '#fff', fontSize: 13 }}
           />
-          <button onClick={sendText} style={{ padding: '8px 14px', borderRadius: 8, background: '#2563eb', color: '#fff', border: 'none', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}>Отправить</button>
+          <button onClick={handleSend} style={{ padding: '9px 14px', borderRadius: 8, background: '#2563eb', color: '#fff', border: 'none', fontWeight: 700, cursor: 'pointer' }}>➤</button>
         </div>
       </div>
     </div>
