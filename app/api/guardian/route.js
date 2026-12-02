@@ -21,7 +21,7 @@ export async function POST(req) {
   const repo = String(process.env.GITHUB_REPO || 'blondie-core').trim();
 
   if (!token) {
-    return pack({ ok: false, error: 'Не задан GITHUB_TOKEN в переменных Vercel' }, 500);
+    return pack({ ok: false, error: 'Не задан GITHUB_TOKEN в переменных Vercell' }, 500);
   }
 
   try {
