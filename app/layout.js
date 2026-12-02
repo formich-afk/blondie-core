@@ -1,6 +1,9 @@
 export const metadata = {
-  title: 'XIOX ERP · Production & Ledger Console v7.2',
-  description: 'Ofakim Manufacturing & Supply Chain Ledger'
+  title: 'CHUCHA OS · Command & Engineering Console',
+  description: 'Chucha AI & Guardian Engineering Workspace',
+  icons: {
+    icon: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%230f172a' stroke='%2338bdf8' stroke-width='2'/><text x='16' y='22' font-size='18' text-anchor='middle' fill='%2338bdf8'>⚡</text></svg>"
+  }
 };
 
 export default function RootLayout({ children }) {
