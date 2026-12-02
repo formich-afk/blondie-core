@@ -9,8 +9,7 @@ function checkAuth(req) {
 }
 
 function ghEndpoint(owner, repo, filePath) {
-  const base = ['https:/', '/://github.com', '/repos/', owner, '/', repo, '/contents/', filePath].join('');
-  return base;
+  return 'https://github.com' + owner + '/' + repo + '/contents/' + filePath;
 }
 
 export async function POST(req) {
