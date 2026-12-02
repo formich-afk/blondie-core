@@ -45,24 +45,28 @@ export function DatabaseExplorer({ nodes, sheets }) {
                 ))}
               </tbody>
             </table>
-          ) : <div style={{ color: '#64748b', fontSize: 12 }}>Нет листов в выбранном узле.</div>}
+          ) : <div style={{ color: '#64748b', fontSize: 12 }}>База чиста. Нет листов в выбранном узле.</div>}
         </div>
       </div>
     </div>
   );
 }
 
-export function XrayPanel({ xrayData, onRefresh }) {
+export function XrayPanel({ xrayData, onRefresh, onPurgeLegacy }) {
   if (!xrayData) return <div style={{ padding: 14, color: '#94a3b8', fontSize: 12 }}>Загрузка телеметрии...</div>;
   const tel = xrayData.telemetry || {};
-  const anomalies = xrayData.anomalies || [];
   const patches = xrayData.recent_patches || [];
 
   return (
     <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <span style={{ fontWeight: 700, color: '#34d399' }}>🔬 Живая телеметрия · {xrayData.xray_time}</span>
-        <button onClick={onRefresh} style={{ padding: '4px 9px', borderRadius: 6, background: '#1e293b', color: '#fff', border: 'none', fontSize: 11, cursor: 'pointer' }}>🔄 Обновить</button>
+        <div style={{ display: 'flex', gap: 6 }}>
+          {onPurgeLegacy && (
+            <button onClick={onPurgeLegacy} style={{ padding: '4px 9px', borderRadius: 6, background: '#991b1b', color: '#fecaca', border: '1px solid #ef4444', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>🧹 Очистить старые данные БД</button>
+          )}
+          <button onClick={onRefresh} style={{ padding: '4px 9px', borderRadius: 6, background: '#1e293b', color: '#fff', border: 'none', fontSize: 11, cursor: 'pointer' }}>🔄 Обновить</button>
+        </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
@@ -72,7 +76,7 @@ export function XrayPanel({ xrayData, onRefresh }) {
         </div>
         <div style={{ background: '#0f172a', padding: 8, borderRadius: 8, border: '1px solid #1e293b' }}>
           <div style={{ color: '#94a3b8', fontSize: 10 }}>Загрузка контекста БД</div>
-          <div style={{ fontWeight: 700, color: tel.context_pct > 85 ? '#f87171' : '#34d399', marginTop: 2 }}>{tel.context_pct || 0}% ({tel.context_chars || 0} симв.)</div>
+          <div style={{ fontWeight: 700, color: '#34d399', marginTop: 2 }}>{tel.context_pct || 0}% ({tel.context_chars || 0} симв.)</div>
         </div>
         <div style={{ background: '#0f172a', padding: 8, borderRadius: 8, border: '1px solid #1e293b' }}>
           <div style={{ color: '#94a3b8', fontSize: 10 }}>Узлов / Листов</div>
@@ -81,13 +85,8 @@ export function XrayPanel({ xrayData, onRefresh }) {
       </div>
 
       <div style={{ background: '#0f172a', padding: 9, borderRadius: 8, border: '1px solid #1e293b' }}>
-        <div style={{ fontWeight: 700, color: anomalies.length ? '#fbbf24' : '#34d399', marginBottom: 5 }}>⚠️ Детектор аномалий и критических статусов ({anomalies.length})</div>
-        {anomalies.length === 0 ? <div style={{ color: '#94a3b8' }}>Критических отклонений не обнаружено.</div> : anomalies.map((a, i) => <div key={i} style={{ padding: '3px 0', borderBottom: '1px solid #1e293b', color: '#fde047' }}>• {a}</div>)}
-      </div>
-
-      <div style={{ background: '#0f172a', padding: 9, borderRadius: 8, border: '1px solid #1e293b' }}>
-        <div style={{ fontWeight: 700, color: '#c084fc', marginBottom: 5 }}>📜 Журнал последних PIN-патчей ({patches.length})</div>
-        {patches.map((p, i) => <div key={i} style={{ padding: '3px 0', borderBottom: '1px solid #1e293b' }}>[{p.status}] {p.description}</div>)}
+        <div style={{ fontWeight: 700, color: '#c084fc', marginBottom: 5 }}>📜 Журнал патчей ({patches.length})</div>
+        {patches.length === 0 ? <div style={{ color: '#94a3b8' }}>Журнал пуст.</div> : patches.map((p, i) => <div key={i} style={{ padding: '3px 0', borderBottom: '1px solid #1e293b' }}>[{p.status}] {p.description}</div>)}
       </div>
     </div>
   );
