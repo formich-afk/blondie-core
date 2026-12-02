@@ -30,11 +30,22 @@ export async function GET(req) {
       const { data: dirs } = await db.from('xiox_directives').select('*');
       const { data: patches } = await db.from('xiox_patches').select('patch_id, description, status, created_at').order('created_at', { ascending: false }).limit(20);
       const totalChars = (sheets || []).reduce((acc, s) => acc + (s.rows_json || []).map(r => (r || []).map(c => String(c ?? '').trim()).filter(Boolean).join('|')).join('\n').length, 0);
+
+      const anomalies = [];
+      for (const s of (sheets || [])) {
+        const rows = s.rows_json || [];
+        if (rows.length <= 1) anomalies.push('Пустой лист: [' + s.node_key + '] ' + s.sheet_name);
+        rows.forEach((r, i) => {
+          if (i > 0 && /critical|blocker|требует апрува|ошибка/i.test(r.join(' '))) {
+            anomalies.push('Внимание [' + s.node_key + ' · ' + s.sheet_name + ' R' + (i + 1) + ']: ' + r.slice(0, 4).join(' | '));
+          }
+        });
+      }
       return pack({
         ok: true,
         xray_time: new Date().toISOString(),
-        telemetry: { models: ['gemini-3-flash-preview', 'gemini-3.1-flash-lite-preview'], context_chars: totalChars, context_pct: Math.min(100, Math.round((totalChars / 150000) * 100)), nodes: (nodes || []).length, sheets: (sheets || []).length },
-        anomalies: [],
+        telemetry: { models: ['gemini-3-flash-preview', 'gemini-3.8-flash', 'gemini-3.1-flash-lite-preview'], context_chars: totalChars, context_pct: Math.min(100, Math.round((totalChars / 150000) * 100)), nodes: (nodes || []).length, sheets: (sheets || []).length },
+        anomalies,
         recent_patches: patches || [],
         directives: dirs || []
       });
@@ -82,17 +93,18 @@ export async function POST(req) {
     const { action } = body;
 
     if (action === 'PURGE_LEGACY_DATA') {
-      await db.from('xiox_chat_history').delete().neq('id', 0);
-      await db.from('xiox_canvas_history').delete().neq('id', 0);
-      await db.from('xiox_pinned_memory').delete().neq('id', 0);
-      await db.from('xiox_chat_sessions').delete().neq('session_id', '');
-      await db.from('xiox_sheets').delete().neq('sheet_name', '');
-      await db.from('xiox_directives').delete().neq('dir_id', '');
-      await db.from('xiox_patches').delete().neq('patch_id', '');
+      await db.from('xiox_chat_history').delete().neq('session_id', '__NONE__');
+      await db.from('xiox_canvas_history').delete().neq('session_id', '__NONE__');
+      await db.from('xiox_chat_sessions').delete().neq('session_id', '__NONE__');
+      await db.from('xiox_pinned_memory').delete().neq('note_text', '__NONE__');
+      await db.from('xiox_sheets').delete().neq('node_key', '__NONE__');
+      await db.from('xiox_nodes').delete().neq('node_key', '__NONE__');
+      await db.from('xiox_directives').delete().neq('dir_id', '__NONE__');
+      await db.from('xiox_patches').delete().neq('patch_id', '__NONE__');
       invalidateDbCache();
-      const freshSid = 'SES-' + Date.now();
-      await db.from('xiox_chat_sessions').insert({ session_id: freshSid, title: 'Чуча OS · Старт', summary: '' });
-      return pack({ ok: true, freshSessionId: freshSid });
+      const defSid = 'SES-' + Date.now();
+      await db.from('xiox_chat_sessions').insert({ session_id: defSid, title: 'Чуча OS · Старт', summary: '' });
+      return pack({ ok: true, session_id: defSid });
     }
 
     if (action === 'TRANSCRIBE_AUDIO') {
@@ -100,12 +112,12 @@ export async function POST(req) {
       const { audioBase64 = '', mimeType = 'audio/webm' } = body;
       if (!audioBase64) return pack({ ok: false, error: 'Пустое аудио' });
       let lastErr = 'Ошибка распознавания аудио';
-      for (const m of ['gemini-3-flash-preview', 'gemini-3.1-flash-lite-preview']) {
+      for (const m of ['gemini-3-flash-preview', 'gemini-3.8-flash', 'gemini-3.1-flash-lite-preview']) {
         const res = await fetch(makeGeminiUrl(m, apiKey), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: 'Дословно расшифруй речь на русском или английском. Верни ТОЛЬКО текст без кавычек.' }, { inlineData: { mimeType, data: audioBase64 } }] }],
+            contents: [{ role: 'user', parts: [{ text: 'Дословно расшифруй речь на русском или английском (сохраняя термины Чуча, XIOX, Ofakim, SAP, OEM). Верни ТОЛЬКО текст без кавычек.' }, { inlineData: { mimeType, data: audioBase64 } }] }],
             generationConfig: { temperature: 0.0 }
           })
         });
