@@ -10,10 +10,11 @@ export default function ChuchaDesktopOS() {
   const [pass, setPass] = useState('');
   const [authed, setAuthed] = useState(false);
   const [avatarState, setAvatarState] = useState('SLEEP');
-  const [sourceBadge, setSourceBadge] = useState('Чуча · Эфир');
+  const [sourceBadge, setSourceBadge] = useState('Чуча OS');
   const [routerMode, setRouterMode] = useState('AUTO');
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [statusLog, setStatusLog] = useState('');
+  const [reloadCountdown, setReloadCountdown] = useState(null);
 
   const [sessions, setSessions] = useState([]);
   const [activeSession, setActiveSession] = useState('');
@@ -38,17 +39,29 @@ export default function ChuchaDesktopOS() {
   });
   const topZ = useRef(20);
   const muteVoiceRef = useRef(false);
-  const speechQueueRef = useRef([]);
-  const onSpeechDoneRef = useRef(null);
+  const voicesRef = useRef([]);
 
   useEffect(() => {
     const saved = localStorage.getItem('xiox_owner_pass') || '';
     if (saved) { setPass(saved); loadState(saved, ''); }
     if (typeof window !== 'undefined' && window.speechSynthesis) {
-      window.speechSynthesis.getVoices();
-      window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
+      const loadVoices = () => { voicesRef.current = window.speechSynthesis.getVoices() || []; };
+      loadVoices();
+      window.speechSynthesis.onvoiceschanged = loadVoices;
     }
   }, []);
+
+  useEffect(() => {
+    if (reloadCountdown === null) return;
+    if (reloadCountdown <= 0) {
+      const u = new URL(window.location.href);
+      u.searchParams.set('_v', String(Date.now()));
+      window.location.replace(u.toString());
+      return;
+    }
+    const t = setTimeout(() => setReloadCountdown(c => (c !== null ? c - 1 : null)), 1000);
+    return () => clearTimeout(t);
+  }, [reloadCountdown]);
 
   function focusWin(key) {
     topZ.current += 1;
@@ -115,96 +128,58 @@ export default function ChuchaDesktopOS() {
     } catch (e) { setAvatarState('ERROR'); setStatusLog(e.message); }
   }
 
-  function pickBestFemaleRuVoice() {
-    if (typeof window === 'undefined' || !window.speechSynthesis) return null;
-    const voices = window.speechSynthesis.getVoices() || [];
-    const ru = voices.filter(v => (v.lang || '').toLowerCase().startsWith('ru'));
-    if (!ru.length) return null;
-    const preferred = ['google русский', 'irina', 'svetlana', 'milena', 'katya', 'alyona', 'elena', 'female'];
-    for (const kw of preferred) {
-      const found = ru.find(v => (v.name || '').toLowerCase().includes(kw));
-      if (found) return found;
-    }
-    return ru[0];
-  }
-
   function shutUpNow() {
     muteVoiceRef.current = true;
-    speechQueueRef.current = [];
     if (typeof window !== 'undefined' && window.speechSynthesis) {
       window.speechSynthesis.cancel();
     }
     setIsSpeaking(false);
     setAvatarState('SLEEP');
-    if (onSpeechDoneRef.current) {
-      const cb = onSpeechDoneRef.current;
-      onSpeechDoneRef.current = null;
-      cb();
-    }
   }
 
-  function playNextSentence() {
-    if (muteVoiceRef.current || typeof window === 'undefined' || !window.speechSynthesis) {
-      setIsSpeaking(false);
-      setAvatarState('SLEEP');
-      return;
-    }
-    if (!speechQueueRef.current.length) {
-      setIsSpeaking(false);
-      setAvatarState('SLEEP');
-      if (onSpeechDoneRef.current) {
-        const cb = onSpeechDoneRef.current;
-        onSpeechDoneRef.current = null;
-        cb();
-      }
-      return;
-    }
-    const chunk = speechQueueRef.current.shift();
-    const u = new SpeechSynthesisUtterance(chunk);
-    const voice = pickBestFemaleRuVoice();
-    if (voice) u.voice = voice;
-    u.lang = 'ru-RU';
-    u.pitch = 1.08;
-    u.rate = 1.08;
-    u.onstart = () => {
-      if (!muteVoiceRef.current) {
-        setIsSpeaking(true);
-        setAvatarState('SPEAKING');
-      }
-    };
-    u.onend = () => playNextSentence();
-    u.onerror = () => playNextSentence();
-    window.speechSynthesis.speak(u);
+  function pickRussianFemaleVoice() {
+    const list = voicesRef.current.length ? voicesRef.current : (typeof window !== 'undefined' && window.speechSynthesis ? window.speechSynthesis.getVoices() : []);
+    const ru = list.filter(v => /ru/i.test(v.lang));
+    return ru.find(v => /google|irina|svetlana|milena|katya|female|жен/i.test(v.name)) || ru[0] || null;
   }
 
   function speakText(raw, onDone = null) {
     muteVoiceRef.current = false;
-    onSpeechDoneRef.current = onDone;
-    if (typeof window === 'undefined' || !window.speechSynthesis) {
-      if (onDone) onDone();
-      return;
-    }
+    if (typeof window === 'undefined' || !window.speechSynthesis) { if (onDone) onDone(); return; }
     window.speechSynthesis.cancel();
-    const clean = String(raw || '')
-      .replace(/^\[[^\n]*T=\d+\.\d+[^\n]*\]\s*/i, '')
-      .replace(/\[\[[\s\S]*?\]\]/g, '')
-      .replace(/```[\s\S]*?```/g, ' Код в окне чата. ')
-      .replace(/[#*_`>~\[\]]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (!clean) {
-      if (onDone) onDone();
-      return;
-    }
-    const sentences = clean.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(Boolean);
-    speechQueueRef.current = sentences.length ? sentences : [clean];
-    playNextSentence();
+    const clean = String(raw || '').replace(/\[\[[\s\S]*?\]\]/g, '').replace(/[#*`_\[\]>~]/g, '').replace(/\s+/g, ' ').trim();
+    if (!clean) { if (onDone) onDone(); return; }
+    const chunks = clean.match(/[^.!?]+[.!?]*/g)?.map(s => s.trim()).filter(Boolean) || [clean];
+    const voice = pickRussianFemaleVoice();
+    let idx = 0;
+    const speakNext = () => {
+      if (muteVoiceRef.current || idx >= chunks.length) {
+        setIsSpeaking(false);
+        setAvatarState('SLEEP');
+        if (!muteVoiceRef.current && onDone) onDone();
+        return;
+      }
+      const u = new SpeechSynthesisUtterance(chunks[idx++]);
+      u.lang = 'ru-RU';
+      if (voice) u.voice = voice;
+      u.pitch = 1.08;
+      u.rate = 1.06;
+      u.onstart = () => { if (!muteVoiceRef.current) { setIsSpeaking(true); setAvatarState('SPEAKING'); } };
+      u.onend = () => speakNext();
+      u.onerror = () => { setIsSpeaking(false); setAvatarState('SLEEP'); if (onDone) onDone(); };
+      window.speechSynthesis.speak(u);
+    };
+    speakNext();
   }
 
-  async function sendMessage(msg, fromVoice = false, includeCanvas = false, forcedMode = null, onVoiceReplyDone = null) {
+  async function sendMessage(msg, fromVoice = false, includeCanvas = false, forcedMode = null, onSpeechDone = null) {
     const activeMode = forcedMode || routerMode;
     let sec = 0;
-    setMessages(prev => [...prev, { role: 'user', message: includeCanvas ? msg + ' 📎[+Canvas]' : msg }, { role: 'model', message: '⏳ Чуча думает (0.0с)...', isTemp: true }]);
+    setMessages(prev => [
+      ...prev,
+      { role: 'user', message: includeCanvas ? msg + ' 📎[+Canvas]' : msg },
+      { role: 'model', message: '⏳ Чуча думает (0.0с)...', isTemp: true }
+    ]);
     setAvatarState('THINKING');
     const timer = setInterval(() => {
       sec += 0.2;
@@ -217,25 +192,30 @@ export default function ChuchaDesktopOS() {
         headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass },
         body: JSON.stringify({ sessionId: activeSession, text: msg, canvasContext: includeCanvas ? canvasBody : '', routerMode: activeMode })
       });
-      const j = await res.json();
+      const rawText = await res.text();
       clearInterval(timer);
+      let j;
+      try { j = JSON.parse(rawText); } catch (_) { throw new Error('Сервер вернул таймаут или HTML вместо JSON (' + res.status + ')'); }
       if (!j.ok) {
         setMessages(prev => prev.filter(m => !m.isTemp));
         setAvatarState('ERROR');
         setStatusLog(j.error || 'Ошибка');
-        if (onVoiceReplyDone) onVoiceReplyDone();
+        if (onSpeechDone) onSpeechDone();
         return;
       }
+      const replyText = String(j.reply || '').trim() || '✅ Готово.';
+      setMessages(prev => [...prev.filter(m => !m.isTemp), { role: 'model', model: j.meta?.usedModel || 'chucha', message: replyText }]);
+      setAvatarState('SLEEP');
       if (j.meta?.sourceBadge) setSourceBadge(j.meta.sourceBadge);
       if (j.canvas) { setCanvasTitle(j.canvas.title); setCanvasBody(j.canvas.body); focusWin('canvas'); }
-      await loadState(pass, activeSession, Boolean(j.canvas));
-      if (fromVoice) speakText(j.reply, onVoiceReplyDone);
+      if (fromVoice) speakText(replyText, onSpeechDone);
+      else if (onSpeechDone) onSpeechDone();
     } catch (e) {
       clearInterval(timer);
       setMessages(prev => prev.filter(m => !m.isTemp));
       setAvatarState('ERROR');
       setStatusLog(e.message);
-      if (onVoiceReplyDone) onVoiceReplyDone();
+      if (onSpeechDone) onSpeechDone();
     }
   }
 
@@ -244,7 +224,6 @@ export default function ChuchaDesktopOS() {
     const res = await fetch('/api/xiox', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass }, body: JSON.stringify({ action: 'APPLY_PIN_PATCH', sessionId: activeSession, pin: pin.trim() }) });
     const j = await res.json();
     setStatusLog(j.ok ? j.report : '❌ ' + j.error);
-    if (j.ok) await loadState(pass, activeSession);
   }
 
   async function applyGuardianPatch(patchObj) {
@@ -256,23 +235,12 @@ export default function ChuchaDesktopOS() {
         body: JSON.stringify(patchObj)
       });
       const j = await res.json();
-      if (!j.ok) {
+      if (j.ok) {
+        setStatusLog('✅ GitHub обновлён (' + (j.updated || []).join(', ') + ').');
+        setReloadCountdown(60);
+      } else {
         setStatusLog('❌ ' + j.error);
-        return;
       }
-      let sec = 60;
-      setStatusLog('✅ GitHub обновлён (' + (j.updated || []).join(', ') + '). Сборка Vercel — автообновление без кэша через ' + sec + 'с...');
-      const cd = setInterval(() => {
-        sec -= 1;
-        if (sec <= 0) {
-          clearInterval(cd);
-          const u = new URL(window.location.href);
-          u.searchParams.set('_v', String(Date.now()));
-          window.location.replace(u.toString());
-        } else {
-          setStatusLog('✅ GitHub обновлён. Автообновление без кэша через ' + sec + 'с...');
-        }
-      }, 1000);
     } catch (e) {
       setStatusLog('❌ Ошибка сети: ' + e.message);
     }
@@ -286,7 +254,6 @@ export default function ChuchaDesktopOS() {
     const res = await fetch('/api/xiox', { method: 'POST', headers: { 'x-xiox-pass': pass }, body: fd });
     const j = await res.json();
     setStatusLog(j.ok ? '✅ Импортировано листов: ' + j.imported : '❌ ' + j.error);
-    await loadState(pass, activeSession);
     ev.target.value = '';
   }
 
@@ -319,14 +286,16 @@ export default function ChuchaDesktopOS() {
         onUploadExcel={uploadExcel} pinCount={pinnedMemory.length}
       />
 
-      {statusLog && (
-        <div style={{ position: 'fixed', top: 54, left: 0, right: 0, zIndex: 998, background: '#172554', color: '#93c5fd', fontSize: 12, padding: '4px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-          <span>{statusLog}</span>
+      {(statusLog || reloadCountdown !== null) && (
+        <div style={{ position: 'fixed', top: 54, left: 0, right: 0, zIndex: 998, background: reloadCountdown !== null ? '#1e1b4b' : '#172554', color: '#93c5fd', fontSize: 12, padding: '5px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span>
+            {statusLog} {reloadCountdown !== null ? `⏳ Vercel собирает билд — автообновление без кэша через ${reloadCountdown}с...` : ''}
+          </span>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            {statusLog.includes('Автообновление') && (
-              <button onClick={() => { const u = new URL(window.location.href); u.searchParams.set('_v', String(Date.now())); window.location.replace(u.toString()); }} style={{ background: '#2563eb', border: 'none', color: '#fff', borderRadius: 5, padding: '2px 8px', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>🔄 Обновить сейчас</button>
+            {reloadCountdown !== null && (
+              <button onClick={() => setReloadCountdown(0)} style={{ padding: '2px 8px', borderRadius: 5, background: '#4f46e5', color: '#fff', border: 'none', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>🔄 Обновить сейчас</button>
             )}
-            <button onClick={() => setStatusLog('')} style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer' }}>✕</button>
+            <button onClick={() => { setStatusLog(''); setReloadCountdown(null); }} style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer' }}>✕</button>
           </div>
         </div>
       )}
@@ -339,7 +308,7 @@ export default function ChuchaDesktopOS() {
           onRenameBranch={async () => { const t = window.prompt('Новое имя:'); if (!t) return; await fetch('/api/xiox', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass }, body: JSON.stringify({ action: 'SESSION_RENAME', sessionId: activeSession, title: t }) }); loadState(pass, activeSession); }}
           onDeleteBranch={async sid => { if (!window.confirm('Удалить ветку?')) return; await fetch('/api/xiox', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass }, body: JSON.stringify({ action: 'SESSION_DELETE', sessionId: sid }) }); loadState(pass, ''); }}
           messages={messages} onSendMessage={sendMessage} onSpeakText={speakText} isSpeaking={isSpeaking}
-          onPinNote={async (txt, rl) => { await fetch('/api/xiox', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass }, body: JSON.stringify({ action: 'PIN_MEMORY', sessionId: activeSession, roleLabel: rl, text: txt.replace(/^\[.*?\]\n/, '') }) }); setStatusLog('📌 Сохранено в Золотую память'); loadState(pass, activeSession, true); }}
+          onPinNote={async (txt, rl) => { await fetch('/api/xiox', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass }, body: JSON.stringify({ action: 'PIN_MEMORY', sessionId: activeSession, roleLabel: rl, text: txt }) }); setStatusLog('📌 Сохранено в память'); }}
           onRetryMsg={idx => { for (let i = idx; i >= 0; i--) if (messages[i]?.role === 'user') { sendMessage(messages[i].message, false); break; } }}
           pass={pass} setAvatarState={setAvatarState} setStatusLog={setStatusLog}
         />
@@ -358,15 +327,15 @@ export default function ChuchaDesktopOS() {
       </WinBox>
 
       <WinBox title="🔬 Рентген и Аудит Системы (X-Ray)" winState={wins.xray} onFocus={() => focusWin('xray')} onChange={p => updateWin('xray', p)} onMinimize={() => updateWin('xray', { minimized: true })}>
-        <XrayPanel xrayData={xrayData} onRefresh={openXray} pass={pass} onPurged={() => { localStorage.removeItem('xiox_last_session'); loadState(pass, ''); }} />
+        <XrayPanel xrayData={xrayData} onRefresh={openXray} pass={pass} />
       </WinBox>
 
-      <WinBox title="📌 Золотая Память" winState={wins.pin} onFocus={() => focusWin('pin')} onChange={p => updateWin('pin', p)} onMinimize={() => updateWin('pin', { minimized: true })}>
+      <WinBox title="📌 Закреплённая Память" winState={wins.pin} onFocus={() => focusWin('pin')} onChange={p => updateWin('pin', p)} onMinimize={() => updateWin('pin', { minimized: true })}>
         <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
           {pinnedMemory.length === 0 ? <div style={{ color: '#94a3b8' }}>Пока нет закреплённых пометок.</div> : pinnedMemory.map(p => (
             <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', background: '#1e293b', padding: '6px 10px', borderRadius: 6 }}>
               <span>{p.note_text}</span>
-              <button onClick={async () => { await fetch('/api/xiox', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass }, body: JSON.stringify({ action: 'UNPIN_MEMORY', id: p.id }) }); loadState(pass, activeSession, true); }} style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer' }}>✕</button>
+              <button onClick={async () => { await fetch('/api/xiox', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-xiox-pass': pass }, body: JSON.stringify({ action: 'UNPIN_MEMORY', id: p.id }) }); }} style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer' }}>✕</button>
             </div>
           ))}
         </div>
