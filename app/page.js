@@ -6,7 +6,7 @@ import ChatWindow from '../components/ChatWindow';
 import CanvasWindow from '../components/CanvasWindow';
 import { DatabaseExplorer, XrayPanel } from '../components/DataAndXray';
 
-export default function BlondieDesktopOS() {
+export default function ChuchaDesktopOS() {
   const [pass, setPass] = useState('');
   const [authed, setAuthed] = useState(false);
   const [avatarState, setAvatarState] = useState('SLEEP');
@@ -14,6 +14,7 @@ export default function BlondieDesktopOS() {
   const [routerMode, setRouterMode] = useState('AUTO');
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [statusLog, setStatusLog] = useState('');
+  const [reloadCountdown, setReloadCountdown] = useState(null);
 
   const [sessions, setSessions] = useState([]);
   const [activeSession, setActiveSession] = useState('');
@@ -42,6 +43,23 @@ export default function BlondieDesktopOS() {
     const saved = localStorage.getItem('xiox_owner_pass') || '';
     if (saved) { setPass(saved); loadState(saved, ''); }
   }, []);
+
+  useEffect(() => {
+    if (reloadCountdown === null) return;
+    if (reloadCountdown <= 0) {
+      forceHardReload();
+      return;
+    }
+    const timer = setTimeout(() => setReloadCountdown(prev => (prev !== null ? prev - 1 : null)), 1000);
+    return () => clearTimeout(timer);
+  }, [reloadCountdown]);
+
+  function forceHardReload() {
+    if (typeof window === 'undefined') return;
+    const u = new URL(window.location.href);
+    u.searchParams.set('_v', String(Date.now()));
+    window.location.replace(u.toString());
+  }
 
   function focusWin(key) {
     topZ.current += 1;
@@ -107,6 +125,7 @@ export default function BlondieDesktopOS() {
       setAvatarState('SLEEP');
     } catch (e) { setAvatarState('ERROR'); setStatusLog(e.message); }
   }
+
   const muteVoiceRef = useRef(false);
 
   function shutUpNow() {
@@ -127,7 +146,7 @@ export default function BlondieDesktopOS() {
     const shortSummary = noTags.split(/(?<=[.!?])\s+/).slice(0, 2).join(' ').slice(0, 220);
     if (!shortSummary) return;
     const u = new SpeechSynthesisUtterance(shortSummary);
-    u.lang = 'ru-RU'; u.pitch = 1.12; u.rate = 1.1;
+    u.lang = 'ru-RU'; u.pitch = 1.08; u.rate = 1.08;
     u.onstart = () => { if (!muteVoiceRef.current) { setIsSpeaking(true); setAvatarState('SPEAKING'); } };
     u.onend = () => { setIsSpeaking(false); setAvatarState('SLEEP'); };
     u.onerror = () => { setIsSpeaking(false); setAvatarState('SLEEP'); };
@@ -137,11 +156,11 @@ export default function BlondieDesktopOS() {
   async function sendMessage(msg, fromVoice = false, includeCanvas = false, forcedMode = null) {
     const activeMode = forcedMode || routerMode;
     let sec = 0;
-    setMessages(prev => [...prev, { role: 'user', message: includeCanvas ? msg + ' 📎[+Canvas]' : msg }, { role: 'model', message: '⏳ Блонди думает (0.0с)...', isTemp: true }]);
+    setMessages(prev => [...prev, { role: 'user', message: includeCanvas ? msg + ' 📎[+Canvas]' : msg }, { role: 'model', message: '⏳ Чуча думает (0.0с)...', isTemp: true }]);
     setAvatarState('THINKING');
     const timer = setInterval(() => {
       sec += 0.2;
-      setMessages(prev => prev.map((m, idx) => idx === prev.length - 1 && m.isTemp ? { ...m, message: '⏳ Блонди думает (' + sec.toFixed(1) + 'с)...' } : m));
+      setMessages(prev => prev.map((m, idx) => idx === prev.length - 1 && m.isTemp ? { ...m, message: '⏳ Чуча думает (' + sec.toFixed(1) + 'с)...' } : m));
     }, 200);
 
     try {
@@ -167,6 +186,7 @@ export default function BlondieDesktopOS() {
     setStatusLog(j.ok ? j.report : '❌ ' + j.error);
     if (j.ok) await loadState(pass, activeSession);
   }
+
   async function applyGuardianPatch(patchObj) {
     setStatusLog('⏳ Хранитель записывает файлы в GitHub...');
     try {
@@ -176,7 +196,12 @@ export default function BlondieDesktopOS() {
         body: JSON.stringify(patchObj)
       });
       const j = await res.json();
-      setStatusLog(j.ok ? '✅ GitHub обновлён (' + (j.updated || []).join(', ') + '). Vercel собирает билд...' : '❌ ' + j.error);
+      if (j.ok) {
+        setStatusLog('✅ GitHub обновлён (' + (j.updated || []).join(', ') + ').');
+        setReloadCountdown(60);
+      } else {
+        setStatusLog('❌ ' + j.error);
+      }
     } catch (e) {
       setStatusLog('❌ Ошибка сети: ' + e.message);
     }
@@ -204,7 +229,7 @@ export default function BlondieDesktopOS() {
     return (
       <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <div style={{ background: '#0f172a', padding: 28, borderRadius: 14, border: '1px solid #1e293b', width: 340 }}>
-          <h3 style={{ margin: '0 0 12px', color: '#f8fafc' }}>XIOX DESKTOP OS · v8.0</h3>
+          <h3 style={{ margin: '0 0 12px', color: '#f8fafc' }}>CHUCHA OS · COMMAND CENTER</h3>
           <input type="password" placeholder="OWNER_PASSWORD" value={pass} onChange={e => setPass(e.target.value)} onKeyDown={e => e.key === 'Enter' && loadState(pass, '')} style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid #334155', background: '#020617', color: '#fff', marginBottom: 12 }} />
           <button onClick={() => loadState(pass, '')} style={{ width: '100%', padding: 10, borderRadius: 8, background: '#2563eb', color: '#fff', border: 'none', fontWeight: 700, cursor: 'pointer' }}>Войти в Мастер-Пульт</button>
           {statusLog && <div style={{ color: '#f87171', fontSize: 12, marginTop: 10 }}>{statusLog}</div>}
@@ -223,14 +248,29 @@ export default function BlondieDesktopOS() {
         onUploadExcel={uploadExcel} pinCount={pinnedMemory.length}
       />
 
-      {statusLog && (
-              <div style={{ position: 'fixed', top: 54, left: 0, right: 0, zIndex: 998, background: '#172554', color: '#93c5fd', fontSize: 12, padding: '4px 14px', display: 'flex', justifyContent: 'space-between' }}>
-          <span>{statusLog}</span>
-          <button onClick={() => setStatusLog('')} style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer' }}>✕</button>
+      {(statusLog || reloadCountdown !== null) && (
+        <div style={{ position: 'fixed', top: 54, left: 0, right: 0, zIndex: 998, background: reloadCountdown !== null ? '#1e1b4b' : '#172554', color: '#93c5fd', fontSize: 12, padding: '5px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #312e81' }}>
+          <span>
+            {statusLog}
+            {reloadCountdown !== null && (
+              <strong style={{ color: '#fbbf24', marginLeft: 10 }}>
+                ⏳ Сборка Vercel: автообновление без кэша через {reloadCountdown}с...
+              </strong>
+            )}
+          </span>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            {reloadCountdown !== null && (
+              <>
+                <button onClick={forceHardReload} style={{ background: '#16a34a', border: 'none', color: '#fff', borderRadius: 5, padding: '2px 8px', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>🔄 Обновить сейчас</button>
+                <button onClick={() => setReloadCountdown(null)} style={{ background: '#334155', border: 'none', color: '#cbd5e1', borderRadius: 5, padding: '2px 7px', fontSize: 11, cursor: 'pointer' }}>Отмена</button>
+              </>
+            )}
+            <button onClick={() => { setStatusLog(''); setReloadCountdown(null); }} style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer' }}>✕</button>
+          </div>
         </div>
       )}
 
-      <WinBox title="💬 Командный центр · Блонди" winState={wins.chat} onFocus={() => focusWin('chat')} onChange={p => updateWin('chat', p)} onMinimize={() => updateWin('chat', { minimized: true })}>
+      <WinBox title="⚡ Командный центр · Чуча" winState={wins.chat} onFocus={() => focusWin('chat')} onChange={p => updateWin('chat', p)} onMinimize={() => updateWin('chat', { minimized: true })}>
         <ChatWindow
           sessions={sessions} activeSession={activeSession}
           onSelectSession={sid => { setActiveSession(sid); loadState(pass, sid); }}
@@ -244,7 +284,7 @@ export default function BlondieDesktopOS() {
         />
       </WinBox>
 
-            <WinBox title={'📋 Canvas · ' + canvasTitle} winState={wins.canvas} onFocus={() => focusWin('canvas')} onChange={p => updateWin('canvas', p)} onMinimize={() => updateWin('canvas', { minimized: true })}>
+      <WinBox title={'📋 Canvas · ' + canvasTitle} winState={wins.canvas} onFocus={() => focusWin('canvas')} onChange={p => updateWin('canvas', p)} onMinimize={() => updateWin('canvas', { minimized: true })}>
         <CanvasWindow
           canvases={canvases} selectedIdx={selectedCanvasIdx}
           onSelectIdx={idx => { setSelectedCanvasIdx(idx); if (canvases.at(idx)) { setCanvasTitle(canvases.at(idx).title); setCanvasBody(canvases.at(idx).body); } }}
