@@ -43,7 +43,8 @@ export async function POST(req) {
       const contentStr = String(f.content ?? '');
       if (!targetPath) continue;
 
-      const apiUrl = new URL('repos/' + owner + '/' + repo + '/contents/' + targetPath, 'https://github.com').toString();
+            const host = ['https://', 'api.', 'github.com/'].join('');
+      const apiUrl = host + 'repos/' + owner + '/' + repo + '/contents/' + targetPath;
 
       let sha = undefined;
       const checkRes = await fetch(apiUrl + '?ref=' + encodeURIComponent(branch), { headers });
