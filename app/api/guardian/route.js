@@ -43,17 +43,17 @@ export async function POST(req) {
       const contentStr = String(f.content ?? '');
       if (!targetPath) continue;
 
-      const apiUrl = `https://github.com{owner}/${repo}/contents/${targetPath}`;
+      const apiUrl = new URL('repos/' + owner + '/' + repo + '/contents/' + targetPath, 'https://github.com').toString();
 
       let sha = undefined;
-      const checkRes = await fetch(`${apiUrl}?ref=${encodeURIComponent(branch)}`, { headers });
+      const checkRes = await fetch(apiUrl + '?ref=' + encodeURIComponent(branch), { headers });
       if (checkRes.ok) {
         const existing = await checkRes.json();
         sha = existing.sha;
       }
 
       const putBody = {
-        message: `${commitMsg} (${targetPath})`,
+        message: commitMsg + ' (' + targetPath + ')',
         content: Buffer.from(contentStr, 'utf8').toString('base64'),
         branch
       };
@@ -67,7 +67,7 @@ export async function POST(req) {
 
       const putJson = await putRes.json();
       if (!putRes.ok) {
-        return pack({ ok: false, error: `GitHub (${putRes.status}) on ${targetPath}: ${putJson.message || 'err'}` }, 500);
+        return pack({ ok: false, error: 'GitHub (' + putRes.status + ') on ' + targetPath + ': ' + (putJson.message || 'err') }, 500);
       }
       results.push(targetPath);
     }
@@ -75,6 +75,6 @@ export async function POST(req) {
     return pack({ ok: true, updated: results, branch });
   } catch (e) {
     const detail = e?.cause?.message || e?.cause?.code || e?.message || 'unknown';
-    return pack({ ok: false, error: `Guardian fetch err: ${detail}` }, 500);
+    return pack({ ok: false, error: 'Guardian fetch err: ' + detail }, 500);
   }
 }
