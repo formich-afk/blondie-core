@@ -100,7 +100,8 @@ export async function POST(req) {
       const filePath = String(file.path || '').replace(/^\/+/, '');
       if (!filePath || typeof file.content !== 'string') continue;
 
-      const apiUrl = `https://github.com{repo}/contents/${filePath}`;
+            const apiUrl = 'https://github.com' + repo + '/contents/' + filePath;
+
       let sha = undefined;
       try {
         const getRes = await fetch(`${apiUrl}?ref=${encodeURIComponent(branch)}`, {
