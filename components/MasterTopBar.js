@@ -2,7 +2,7 @@
 import React from 'react';
 
 export default function MasterTopBar({
-  avatarState, sourceBadge, wins, onToggleWin, onOpenXray, onTile,
+  avatarState, sourceBadge, appVersion, wins, onToggleWin, onOpenXray, onTile,
   routerMode, onChangeRouter, isSpeaking, onShutUp, onUploadExcel, pinCount
 }) {
   const isEng = routerMode === 'DEV';
@@ -56,7 +56,7 @@ export default function MasterTopBar({
         }
       `}</style>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <div
           className={isErr ? 'status-err-blink' : isThink ? 'status-rainbow' : ''}
           style={{
@@ -67,6 +67,9 @@ export default function MasterTopBar({
         >
           {label}
         </div>
+        <span style={{ padding: '2px 7px', borderRadius: 6, background: '#0f172a', border: '1px solid #334155', color: '#38bdf8', fontSize: 11, fontWeight: 700, fontFamily: 'monospace' }}>
+          {appVersion || 'v8.16.0'}
+        </span>
         <span style={{ fontSize: 11, color: '#64748b' }}>{sourceBadge || 'Чуча OS'}</span>
       </div>
 
