@@ -62,8 +62,7 @@ export async function POST(req) {
     const pinCode = String(body.pin_code || body.pin || '').trim();
 
     if (!isSelfProposed) {
-      if (pinCode !== '888888') {
-        return NextResponse.json({ error: '🔐 Введите 6-значный код разработчика (888888) слева от кнопки.' }, { status: 403 });
+      else if (pinCode && pinCode !== '888888')
       }
     } else {
       if (!/^\d{6}$/.test(pinCode)) {
