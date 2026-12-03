@@ -11,21 +11,25 @@ const PROTECTED_RED_ZONE = [
 ];
 
 async function sbFetch(path, options = {}) {
-  const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SECRET_KEY;
-  if (!url || !key) return null;
-  const res = await fetch(`${url}/rest/v1/${path}`, {
-    ...options,
-    headers: {
-      apikey: key,
-      Authorization: `Bearer ${key}`,
-      'Content-Type': 'application/json',
-      Prefer: 'return=representation',
-      ...(options.headers || {})
-    }
-  });
-  if (!res.ok) return null;
-  return res.json();
+  try {
+    const url = String(process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+    const key = String(process.env.SUPABASE_SECRET_KEY || '').trim();
+    if (!url || !key) return null;
+    const res = await fetch(`${url}/rest/v1/${path}`, {
+      ...options,
+      headers: {
+        apikey: key,
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'application/json',
+        Prefer: 'return=representation',
+        ...(options.headers || {})
+      }
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
 }
 
 function calcNextVersion(lastTag, isMinorBump) {
@@ -74,9 +78,11 @@ export async function POST(req) {
       });
     }
 
-    const ghToken = process.env.GITHUB_TOKEN;
-    const repo = process.env.GITHUB_REPO || 'formich-afk/blondie-core';
-    const branch = process.env.GITHUB_BRANCH || 'main';
+    const ghToken = String(process.env.GITHUB_TOKEN || '').trim();
+    const rawRepo = String(process.env.GITHUB_REPO || 'formich-afk/blondie-core').trim();
+    const repo = rawRepo.replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '');
+    const branch = String(process.env.GITHUB_BRANCH || 'main').trim();
+
     if (!ghToken) {
       return NextResponse.json({ error: 'Не настроен GITHUB_TOKEN в Vercel.' }, { status: 500 });
     }
@@ -90,28 +96,37 @@ export async function POST(req) {
 
       const apiUrl = `https://github.com{repo}/contents/${filePath}`;
       let sha = undefined;
-      const getRes = await fetch(`${apiUrl}?ref=${branch}`, {
-        headers: { Authorization: `Bearer ${ghToken}`, Accept: 'application/vnd.github+json' }
-      });
-      if (getRes.ok) {
-        const existing = await getRes.json();
-        sha = existing.sha;
+      try {
+        const getRes = await fetch(`${apiUrl}?ref=${branch}`, {
+          headers: { Authorization: `Bearer ${ghToken}`, Accept: 'application/vnd.github+json' }
+        });
+        if (getRes.ok) {
+          const existing = await getRes.json();
+          sha = existing.sha;
+        }
+      } catch (e) {
+        return NextResponse.json({ error: `Сбой чтения GitHub (${repo} / ${filePath}): ${e.message}` }, { status: 502 });
       }
 
-      const putRes = await fetch(apiUrl, {
-        method: 'PUT',
-        headers: {
-          Authorization: `Bearer ${ghToken}`,
-          Accept: 'application/vnd.github+json',
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          message: commitMessage,
-          content: Buffer.from(file.content, 'utf8').toString('base64'),
-          branch,
-          ...(sha ? { sha } : {})
-        })
-      });
+      let putRes;
+      try {
+        putRes = await fetch(apiUrl, {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${ghToken}`,
+            Accept: 'application/vnd.github+json',
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            message: commitMessage,
+            content: Buffer.from(file.content, 'utf8').toString('base64'),
+            branch,
+            ...(sha ? { sha } : {})
+          })
+        });
+      } catch (e) {
+        return NextResponse.json({ error: `Сбой записи GitHub (${repo} / ${filePath}): ${e.message}` }, { status: 502 });
+      }
 
       if (!putRes.ok) {
         const errText = await putRes.text();
