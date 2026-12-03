@@ -62,7 +62,8 @@ export async function POST(req) {
     const pinCode = String(body.pin_code || body.pin || '').trim();
 
     if (!isSelfProposed) {
-      else if (pinCode && pinCode !== '888888')
+      if (pinCode && pinCode !== '888888') {
+        return NextResponse.json({ error: '⛔ Неверный код подтверждения внешнего патча (ожидается 888888).' }, { status: 403 });
       }
     } else {
       if (!/^\d{6}$/.test(pinCode)) {
