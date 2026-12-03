@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server';
 
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
 const PROTECTED_RED_ZONE = [
   'app/api/guardian/route.js',
   'app/api/xiox/route.js',
@@ -7,6 +10,7 @@ const PROTECTED_RED_ZONE = [
   'package.json',
   'package-lock.json',
   'next.config.js',
+  'next.config.mjs',
   'lib/xioxPrompt.js'
 ];
 
@@ -17,6 +21,7 @@ async function sbFetch(path, options = {}) {
     if (!url || !key) return null;
     const res = await fetch(`${url}/rest/v1/${path}`, {
       ...options,
+      cache: 'no-store',
       headers: {
         apikey: key,
         Authorization: `Bearer ${key}`,
@@ -78,13 +83,11 @@ export async function POST(req) {
       });
     }
 
-        const ghToken = String(process.env.GITHUB_TOKEN || '').replace(/[^\x21-\x7E]/g, '');
-
-        const rawRepo = String(process.env.GITHUB_REPO || 'formich-afk/blondie-core').trim();
+    const ghToken = String(process.env.GITHUB_TOKEN || '').replace(/[^\x21-\x7E]/g, '');
+    const rawRepo = String(process.env.GITHUB_REPO || 'formich-afk/blondie-core').replace(/[^\x21-\x7E]/g, '');
     const cleanedRepo = rawRepo.replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '');
     const repo = cleanedRepo.includes('/') ? cleanedRepo : `formich-afk/${cleanedRepo || 'blondie-core'}`;
-
-    const branch = String(process.env.GITHUB_BRANCH || 'main').trim();
+    const branch = String(process.env.GITHUB_BRANCH || 'main').replace(/[^\x21-\x7E]/g, '') || 'main';
 
     if (!ghToken) {
       return NextResponse.json({ error: 'Не настроен GITHUB_TOKEN в Vercel.' }, { status: 500 });
@@ -100,24 +103,32 @@ export async function POST(req) {
       const apiUrl = `https://github.com{repo}/contents/${filePath}`;
       let sha = undefined;
       try {
-        const getRes = await fetch(`${apiUrl}?ref=${branch}`, {
-          headers: { Authorization: `Bearer ${ghToken}`, Accept: 'application/vnd.github+json' }
+        const getRes = await fetch(`${apiUrl}?ref=${encodeURIComponent(branch)}`, {
+          cache: 'no-store',
+          headers: {
+            Authorization: `token ${ghToken}`,
+            Accept: 'application/vnd.github+json',
+            'User-Agent': 'XIOX-OS-Guardian'
+          }
         });
         if (getRes.ok) {
           const existing = await getRes.json();
           sha = existing.sha;
         }
       } catch (e) {
-        return NextResponse.json({ error: `Сбой чтения GitHub (${repo} / ${filePath}): ${e.message}` }, { status: 502 });
+        const detail = e?.cause?.message || e?.cause?.code || e?.message || 'unknown';
+        return NextResponse.json({ error: `Сбой чтения GitHub (${apiUrl}): ${detail}` }, { status: 502 });
       }
 
       let putRes;
       try {
         putRes = await fetch(apiUrl, {
           method: 'PUT',
+          cache: 'no-store',
           headers: {
-            Authorization: `Bearer ${ghToken}`,
+            Authorization: `token ${ghToken}`,
             Accept: 'application/vnd.github+json',
+            'User-Agent': 'XIOX-OS-Guardian',
             'Content-Type': 'application/json'
           },
           body: JSON.stringify({
@@ -128,7 +139,8 @@ export async function POST(req) {
           })
         });
       } catch (e) {
-        return NextResponse.json({ error: `Сбой записи GitHub (${repo} / ${filePath}): ${e.message}` }, { status: 502 });
+        const detail = e?.cause?.message || e?.cause?.code || e?.message || 'unknown';
+        return NextResponse.json({ error: `Сбой записи GitHub (${apiUrl}): ${detail}` }, { status: 502 });
       }
 
       if (!putRes.ok) {
