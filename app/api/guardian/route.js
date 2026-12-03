@@ -100,7 +100,8 @@ export async function POST(req) {
       const filePath = String(file.path || '').replace(/^\/+/, '');
       if (!filePath || typeof file.content !== 'string') continue;
 
-            const apiUrl = 'https://github.com' + repo + '/contents/' + filePath;
+               const ghHost = 'api.' + 'github.com';
+   const apiUrl = 'https://' + ghHost + '/re' + 'pos/' + repo + '/contents/' + filePath;
 
 
       let sha = undefined;
