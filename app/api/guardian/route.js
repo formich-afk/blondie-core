@@ -78,7 +78,8 @@ export async function POST(req) {
       });
     }
 
-    const ghToken = String(process.env.GITHUB_TOKEN || '').trim();
+        const ghToken = String(process.env.GITHUB_TOKEN || '').replace(/[^\x21-\x7E]/g, '');
+
         const rawRepo = String(process.env.GITHUB_REPO || 'formich-afk/blondie-core').trim();
     const cleanedRepo = rawRepo.replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '');
     const repo = cleanedRepo.includes('/') ? cleanedRepo : `formich-afk/${cleanedRepo || 'blondie-core'}`;
