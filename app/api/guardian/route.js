@@ -102,6 +102,7 @@ export async function POST(req) {
 
             const apiUrl = 'https://github.com' + repo + '/contents/' + filePath;
 
+
       let sha = undefined;
       try {
         const getRes = await fetch(`${apiUrl}?ref=${encodeURIComponent(branch)}`, {
