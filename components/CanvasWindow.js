@@ -55,18 +55,21 @@ export default function CanvasWindow({
   const isExternalPatch = Boolean(parsedPatch && !isSelfProposed);
 
   async function handleExecute() {
-    if (isExternalPatch) {
+    if (parsedPatch) {
       if (!onApplyGuardian) return;
       setBusy(true);
       try {
-        await onApplyGuardian(parsedPatch);
+        await onApplyGuardian(parsedPatch, pinInput);
+        setPinInput('');
       } finally {
         setBusy(false);
       }
       return;
     }
-    onApplyPin(pinInput);
-    setPinInput('');
+    if (onApplyPin) {
+      onApplyPin(pinInput);
+      setPinInput('');
+    }
   }
 
   return (
@@ -99,10 +102,14 @@ export default function CanvasWindow({
       )}
 
       <div style={{ display: 'flex', gap: 7, alignItems: 'center', background: '#0f172a', padding: 7, borderRadius: 8, border: '1px solid #334155' }}>
-        {!isExternalPatch && (
-          <input value={pinInput} onChange={e => setPinInput(e.target.value)} maxLength={6} placeholder="6-значный PIN" style={{ width: 125, padding: '6px 8px', borderRadius: 6, border: '1px solid #475569', background: '#020617', color: '#fbbf24', fontWeight: 700, letterSpacing: 2, textAlign: 'center', fontSize: 12 }} />
-        )}
-        <button disabled={busy} onClick={handleExecute} style={{ flex: 1, padding: '7px 10px', borderRadius: 6, background: isExternalPatch ? '#7c3aed' : '#16a34a', color: '#fff', border: 'none', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}>
+        <input
+          value={pinInput}
+          onChange={e => setPinInput(e.target.value)}
+          maxLength={6}
+          placeholder={isSelfProposed ? "PIN ИИ (6 цифр)" : "Код (888888)"}
+          style={{ width: 125, padding: '6px 8px', borderRadius: 6, border: '1px solid #475569', background: '#020617', color: '#fbbf24', fontWeight: 700, letterSpacing: 2, textAlign: 'center', fontSize: 12 }}
+        />
+        <button disabled={busy} onClick={handleExecute} style={{ flex: 1, padding: '7px 10px', borderRadius: 6, background: isExternalPatch ? '#7c3aed' : isSelfProposed ? '#d97706' : '#16a34a', color: '#fff', border: 'none', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}>
           {busy ? '⏳ Запись в GitHub...' : isExternalPatch ? '🚀 Залить патч в GitHub' : isSelfProposed ? '🔐 Подтвердить само-патч (PIN)' : '⚡ Реализуй'}
         </button>
       </div>
