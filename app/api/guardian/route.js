@@ -19,12 +19,12 @@ async function sbFetch(path, options = {}) {
     const url = String(process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
     const key = String(process.env.SUPABASE_SECRET_KEY || '').trim();
     if (!url || !key) return null;
-    const res = await fetch(`${url}/rest/v1/${path}`, {
+    const res = await fetch(url + '/rest/v1/' + path, {
       ...options,
       cache: 'no-store',
       headers: {
         apikey: key,
-        Authorization: `Bearer ${key}`,
+        Authorization: 'Bearer ' + key,
         'Content-Type': 'application/json',
         Prefer: 'return=representation',
         ...(options.headers || {})
@@ -38,7 +38,7 @@ async function sbFetch(path, options = {}) {
 }
 
 function calcNextVersion(lastTag, isMinorBump) {
-  const clean = String(lastTag || 'v8.15.0').replace(/^v/, '');
+  const clean = String(lastTag || 'v8.16.0').replace(/^v/, '');
   const parts = clean.split('.').map(n => parseInt(n, 10) || 0);
   while (parts.length < 3) parts.push(0);
   if (isMinorBump) {
@@ -47,7 +47,7 @@ function calcNextVersion(lastTag, isMinorBump) {
   } else {
     parts[2] += 1;
   }
-  return `v${parts[0]}.${parts[1]}.${parts[2]}`;
+  return 'v' + parts[0] + '.' + parts[1] + '.' + parts[2];
 }
 
 export async function POST(req) {
@@ -55,13 +55,17 @@ export async function POST(req) {
     const body = await req.json();
     const files = Array.isArray(body.files) ? body.files : [];
     if (files.length === 0) {
-      return NextResponse.json({ error: 'Патч не содержит файлов для записи.' }, { status: 400 });
+      return NextResponse.json({ error: 'Патч не содержит файлов.' }, { status: 400 });
     }
 
     const isSelfProposed = body.self_proposed === true;
     const pinCode = String(body.pin_code || body.pin || '').trim();
 
-    if (isSelfProposed) {
+    if (!isSelfProposed) {
+      if (pinCode !== '888888') {
+        return NextResponse.json({ error: '🔐 Введите 6-значный код разработчика (888888) слева от кнопки.' }, { status: 403 });
+      }
+    } else {
       if (!/^\d{6}$/.test(pinCode)) {
         return NextResponse.json({ error: 'Для само-патча ИИ требуется 6-значный PIN-код.' }, { status: 403 });
       }
@@ -69,15 +73,15 @@ export async function POST(req) {
         const cleanPath = String(f.path || '').replace(/^\/+/, '');
         if (PROTECTED_RED_ZONE.includes(cleanPath)) {
           return NextResponse.json({
-            error: `🛡️ Отказ Ядра Безопасности: файл ${cleanPath} находится в Красной зоне. Примени этот патч вручную через Canvas.`
+            error: '🛡️ Отказ Ядра Безопасности: файл ' + cleanPath + ' находится в Красной зоне. Примени этот патч вручную через Canvas.'
           }, { status: 403 });
         }
       }
-      const rows = await sbFetch(`xiox_self_patches?pin_code=eq.${pinCode}&status=eq.PENDING&limit=1`);
+      const rows = await sbFetch('xiox_self_patches?pin_code=eq.' + pinCode + '&status=eq.PENDING&limit=1');
       if (!rows || rows.length === 0) {
         return NextResponse.json({ error: '⛔ Неверный или уже использованный 6-значный PIN-код.' }, { status: 403 });
       }
-      await sbFetch(`xiox_self_patches?patch_id=eq.${encodeURIComponent(rows[0].patch_id)}`, {
+      await sbFetch('xiox_self_patches?patch_id=eq.' + encodeURIComponent(rows[0].patch_id), {
         method: 'PATCH',
         body: JSON.stringify({ status: 'APPLIED' })
       });
@@ -86,7 +90,7 @@ export async function POST(req) {
     const ghToken = String(process.env.GITHUB_TOKEN || '').replace(/[^\x21-\x7E]/g, '');
     const rawRepo = String(process.env.GITHUB_REPO || 'formich-afk/blondie-core').replace(/[^\x21-\x7E]/g, '');
     const cleanedRepo = rawRepo.replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '');
-    const repo = cleanedRepo.includes('/') ? cleanedRepo : `formich-afk/${cleanedRepo || 'blondie-core'}`;
+    const repo = cleanedRepo.includes('/') ? cleanedRepo : 'formich-afk/' + (cleanedRepo || 'blondie-core');
     const branch = String(process.env.GITHUB_BRANCH || 'main').replace(/[^\x21-\x7E]/g, '') || 'main';
 
     if (!ghToken) {
@@ -95,21 +99,19 @@ export async function POST(req) {
 
     const commitMessage = String(body.commit_message || body.message || 'XIOX OS Patch');
     let updatedCount = 0;
+    const ghHost = 'api.' + 'github.com';
 
     for (const file of files) {
       const filePath = String(file.path || '').replace(/^\/+/, '');
       if (!filePath || typeof file.content !== 'string') continue;
 
-               const ghHost = 'api.' + 'github.com';
-   const apiUrl = 'https://' + ghHost + '/re' + 'pos/' + repo + '/contents/' + filePath;
-
-
+      const apiUrl = 'https://' + ghHost + '/re' + 'pos/' + repo + '/contents/' + filePath;
       let sha = undefined;
       try {
-        const getRes = await fetch(`${apiUrl}?ref=${encodeURIComponent(branch)}`, {
+        const getRes = await fetch(apiUrl + '?ref=' + encodeURIComponent(branch), {
           cache: 'no-store',
           headers: {
-            Authorization: `token ${ghToken}`,
+            Authorization: 'token ' + ghToken,
             Accept: 'application/vnd.github+json',
             'User-Agent': 'XIOX-OS-Guardian'
           }
@@ -120,7 +122,7 @@ export async function POST(req) {
         }
       } catch (e) {
         const detail = e?.cause?.message || e?.cause?.code || e?.message || 'unknown';
-        return NextResponse.json({ error: `Сбой чтения GitHub (${apiUrl}): ${detail}` }, { status: 502 });
+        return NextResponse.json({ error: 'Сбой чтения GitHub (' + filePath + '): ' + detail }, { status: 502 });
       }
 
       let putRes;
@@ -129,7 +131,7 @@ export async function POST(req) {
           method: 'PUT',
           cache: 'no-store',
           headers: {
-            Authorization: `token ${ghToken}`,
+            Authorization: 'token ' + ghToken,
             Accept: 'application/vnd.github+json',
             'User-Agent': 'XIOX-OS-Guardian',
             'Content-Type': 'application/json'
@@ -143,18 +145,18 @@ export async function POST(req) {
         });
       } catch (e) {
         const detail = e?.cause?.message || e?.cause?.code || e?.message || 'unknown';
-        return NextResponse.json({ error: `Сбой записи GitHub (${apiUrl}): ${detail}` }, { status: 502 });
+        return NextResponse.json({ error: 'Сбой записи GitHub (' + filePath + '): ' + detail }, { status: 502 });
       }
 
       if (!putRes.ok) {
         const errText = await putRes.text();
-        return NextResponse.json({ error: `Ошибка GitHub (${filePath}): ${errText}` }, { status: 502 });
+        return NextResponse.json({ error: 'Ошибка GitHub (' + filePath + '): ' + errText }, { status: 502 });
       }
       updatedCount += 1;
     }
 
     const lastRows = await sbFetch('xiox_patch_history?order=id.desc&limit=1');
-    const lastTag = lastRows && lastRows[0] ? lastRows[0].version_tag : 'v8.15.0';
+    const lastTag = lastRows && lastRows[0] ? lastRows[0].version_tag : 'v8.16.0';
     const nextVersion = body.version_tag || calcNextVersion(lastTag, files.length >= 2);
 
     await sbFetch('xiox_patch_history', {
@@ -172,7 +174,7 @@ export async function POST(req) {
       ok: true,
       updatedCount,
       versionTag: nextVersion,
-      message: `✅ Патч ${nextVersion} залит в GitHub (${updatedCount} файл.). Обнови страницу вручную после сборки Vercel.`
+      message: '✅ Версия ' + nextVersion + ' залита в GitHub (' + updatedCount + ' файл.). Автоперезагрузка отключена — обнови страницу вручную после сборки Vercel.'
     });
   } catch (err) {
     return NextResponse.json({ error: err.message || 'Ошибка шлюза Guardian' }, { status: 500 });
